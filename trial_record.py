@@ -166,6 +166,38 @@ def generate(root):
     for stage, action in progress.items():
         history.append(['真机','已回 HOME',name,'',REAL[stage],'','',
                         '现场确认落座' if action.get('confirmed_from_outside') else '','',name,''])
+    if meta.get('status')=='interrupted':
+        history.append(['真机','控制会话中断',name,'',calls[-1]['stage'] if calls else '',
+                        '','',meta.get('reason',''),'','',''])
+        obs = read(root/'robot/feedback.json', [])
+        landing = read(root/'robot/stop_landing.json', {}).get('checks', [])
+        descent = [x for x in obs if x.get('label')=='fit stop']
+        if landing and len(landing)==len(descent):
+            data = [[x['step'], x['delta_mm'][2], x['wrench'][2], x['width']*1000,
+                     min(g['corner_clearance_mm']), min(g['corner_gap_mm']), g['contact'], g['narrowing']]
+                    for x,g in zip(descent,landing)]
+            table(root/'stop_descent.csv',
+                  ['指令编号','Z偏差 mm','Fz N','开口 mm','预测最小侧向余量 mm','预测最小竖向余量 mm','接触判据触发','开口收窄'],
+                  data)
+            step,dz,fz,width,side,gap,contact,narrow = data[-1]
+            text.extend(['','### 挡板下落观测', '',
+                f'末次下落指令为 {step}，Z 向偏差 {dz:.4f} mm，Fz 为 {fz:.3f} N，开口 {width:.3f} mm。',
+                f'接触判据{"已" if contact else "未"}触发，夹爪{"出现" if narrow else "未出现"}收窄。'
+                f'刚性夹持模型估计最小侧向余量 {side:.3f} mm。无法仅据此判定碰柱或落座。',
+                '[逐步观测](stop_descent.csv)'])
+    home = read(root/'closeout/home.json')
+    release = read(root/'closeout/released.json')
+    ret = read(root/'closeout/return/run.json', {})
+    if home and release and ret.get('status')=='complete':
+        text.extend(['','### 中断后独立收尾','',
+            f'原地松爪后开口 {release["width"]*1000:.2f} mm。分段上退并回 HOME 后，'
+            f'控制器状态为 {home["mode"]}，夹持反馈为 {home["is_grasped"]}，'
+            f'关节相对 HOME 的最大偏差为 {home["max_joint_error_rad"]:.6f} rad，'
+            f'静止外力矩峰值 {home["external_torque_peak_nm"]:.3f} N·m。',
+            '收尾单独记录，原装配会话仍保留中断状态。'
+            '[释放记录](closeout/released.json) · [回位记录](closeout/home.json)'])
+        history.extend([['收尾','原地松爪',name,'','','','','','','',''],
+                        ['收尾','回 HOME',name,'','','','',home['mode'],'','','']])
     table(root/'queue.csv',
           ['队列','事件','方案','仿真判定','故障或执行部件','失败调用','技能','失败原因或现场确认','恢复调用','尚待验证或本阶段保留','新增方案'],
           history)

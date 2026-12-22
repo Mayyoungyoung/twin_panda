@@ -53,6 +53,21 @@ class TestTrialRecord(unittest.TestCase):
             self.assertEqual(queue[-2][2],final)
             self.assertEqual(queue[-1][4],'滑块')
             self.assertIn('真机成败由现场人员另行记录', (root/'trial_record.md').read_text(encoding='utf8'))
+            save('robot/run.json',dict(status='interrupted',reason='stopped'))
+            save('robot/commands.json',[dict(stage='stop')])
+            save('robot/feedback.json',[dict(label='fit stop',step=1,delta_mm=[0,0,.23],
+                                            wrench=[0,0,.4],width=.023)])
+            save('robot/stop_landing.json',dict(checks=[dict(corner_clearance_mm=[.4]*4,
+                 corner_gap_mm=[5]*4,contact=True,narrowing=False)]))
+            save('closeout/released.json',dict(width=.035))
+            save('closeout/return/run.json',dict(status='complete'))
+            save('closeout/home.json',dict(mode='kIdle',is_grasped=False,
+                 max_joint_error_rad=.0004,external_torque_peak_nm=1.5))
+            generate(root)
+            self.assertTrue((root/'stop_descent.csv').exists())
+            with (root/'queue.csv').open(encoding='utf-8-sig') as f:
+                queue=list(csv.reader(f))
+            self.assertEqual([r[1] for r in queue[-3:]],['控制会话中断','原地松爪','回 HOME'])
 
 
 if __name__=='__main__':
