@@ -88,7 +88,79 @@ def summary(rows):
     return metrics
 
 
-def pin_projection(root):
+def outward_axis(scene):
+    fixture=scene['fixture']
+    wall=-np.asarray(fixture['along'],float)
+    anchor=np.array(scene['poses_base_mm_deg']['guide_base'][:2])
+    if (wall.shape!=(2,) or not np.isclose(np.linalg.norm(wall),1.)
+            or not (np.array(fixture['center_mm'])-anchor)@wall>0):
+        raise ValueError('invalid guide direction')
+    return wall
+
+
+def pin_axis_audit(root,views,records,grasp,approach,target,pickup):
+    """Signed along-track comparison. Positive points from slider to outer stop.
+    Keep the measured trajectory fixed and vary the assumed object locations.
+    This is neither a measured error nor an offset for execution.
+    """
+    wall=outward_axis(load(root/'scene.json'))
+    rotation=approach[:3,:3]@grasp[:3,:3].T
+    def tip(p):
+        return (1000*approach[:3,3]+rotation@(np.r_[p,0.]-1000*grasp[:3,3]))[:2]
+    def gap(p,hole):
+        return float((hole-tip(p))@wall)
+    bias=load(root/'localization.json')['registration']['bias_mm']
+    features=('pin1','rail1')
+    by_feature={}
+    by_side={}
+    methods=('plane','raw_stereo','range')
+    diagnostics={}
+    for key in features:
+        # Exclude the evaluated feature when fitting a range model.
+        coeff=fit([row for row in records if row[0]!=key])
+        points=[]
+        sides=[]
+        for k,cycle,reg,p,A,n in records:
+            if k!=key:
+                continue
+            b=np.asarray(views[n]['bursts'][k])
+            if b.shape!=(3,7) or not np.isfinite(b).all():
+                raise ValueError('missing burst evidence '+n)
+            correction=A[:,:2]@bias[reg]
+            points.append([p-correction,np.median(b[:,2:4],axis=0)-correction,p-A@coeff])
+            sides.append(views[n]['side'])
+            diagnostics[n]=(np.max(np.linalg.norm(b[:,:2]-p,axis=1)),
+                            np.median(b[:,6]),np.median(b[:,5]))
+        by_feature[key]=np.mean(points,axis=0)
+        direction=wall if key=='rail1' else wall@rotation[:2,:2]
+        # Group by viewpoint across cycles. This captures bias hidden when
+        # the same three orientations are averaged in every pass.
+        by_side[key]={side:dict(zip(methods,(np.mean(np.asarray(points)[np.array(sides)==side],
+                                axis=0)-by_feature[key])@direction)) for side in sorted(set(sides))}
+    variants={label:gap(p,h) for label,p,h in zip(
+        methods,by_feature['pin1'],by_feature['rail1'])}
+    # In a second hypothesis the head centers at the measured grasp XY.
+    centered=gap(1000*grasp[:2,3],target)
+    # Further sensitivity test: pin axis follows local EE +Z down to the board.
+    vertical=1000*grasp[2,3]
+    tool_tip=1000*approach[:2,3]+vertical*approach[:2,2]
+    samples=np.array(list(diagnostics.values()))
+    return dict(outward_axis_xy=wall.tolist(),jaw_y_dot_outward=float(wall@approach[:2,1]),
+                projected_hole_minus_rigid_tip_mm=gap(pickup,target),
+                observed_rail_minus_model_mm=float((by_feature['rail1'][0]-target)@wall),
+                alternate_hole_minus_tip_mm=variants,
+                view_group_minus_mean_outward_mm=by_side,
+                centered_vertical_hypothesis_mm=centered,
+                tool_axis_hypothesis_mm=float((target-tool_tip)@wall),
+                max_frame_distance_to_view_median_mm=float(samples[:,0].max()),
+                median_signed_stereo_height_minus_plane_cad_mm={
+                    key:float(np.median([d[1] for n,d in diagnostics.items()
+                                         if key in views[n]['bursts']])) for key in features},
+                max_median_pair_disagreement_mm=float(samples[:,2].max()),
+                caveat='All projections are conditional. No upper-hole or held-tip observations.')
+
+
+def pin_projection(root,views,records):
     # Evaluate nominal tip placement under a rigid, initially upright grasp.
     # No actual TCP-to-tip calibration, slip or post-placement observation.
     folder=root/'after_stop'
@@ -105,7 +177,9 @@ def pin_projection(root):
     tip0=np.r_[info['pickup'],0.]
     tip=1000*a[:3,3]+a[:3,:3]@g[:3,:3].T@(tip0-1000*g[:3,3])
     raw=np.mean(load(root/'scene.json')['quality']['rail1']['pass_means_mm'],axis=0)
-    return dict(step=approach['step'],fitted_rail_hole_mm=target.tolist(),
+    return dict(step=approach['step'],
+                axis=pin_axis_audit(root,views,records,g,a,target,info['pickup']),
+                fitted_rail_hole_mm=target.tolist(),
                 direct_rail_hole_mm=raw.tolist(),rigid_tip_xy_mm=tip[:2].tolist(),
                 commanded_vs_direct_mm=float(np.linalg.norm(target-raw)),
                 tip_vs_commanded_mm=float(np.linalg.norm(tip[:2]-target)),
@@ -131,7 +205,7 @@ def audit(root):
                 original_pitch_mm=base,constrained_pitch_mm=spans)
     if (root/'after_stop/pin1/localization.json').exists() and (root/'after_stop/feedback.json').exists():
         if any(x['label']=='fit pin1' and x['held'] for x in load(root/'after_stop/feedback.json')):
-            result['pin']=pin_projection(root)
+            result['pin']=pin_projection(root,views,records)
     with (root/'pose_comparison.csv').open('w',encoding='utf-8-sig',newline='') as f:
         w=csv.writer(f)
         w.writerow(['特征','留出轮次','方法','三视角融合差异 mm','单视角差异列表 mm'])

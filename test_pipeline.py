@@ -182,6 +182,16 @@ class TestPipeline(unittest.TestCase):
                 rows.append((name,i,'parts',np.array([x,0.])+a@expected,a,i))
         np.testing.assert_allclose(fit(rows),expected,atol=1e-9)
 
+    def test_outward_axis_is_away_from_guide_center(self):
+        from pose_audit import outward_axis
+        scene=dict(fixture=dict(along=[.6,.8],center_mm=[2,3]),
+                   poses_base_mm_deg=dict(guide_base=[8,11,53.13]))
+        np.testing.assert_allclose(outward_axis(scene),[-.6,-.8])
+        for invalid in ([-.6,-.8],[0.,0.],[np.nan,1.]):
+            scene['fixture']['along']=invalid
+            with self.assertRaises(ValueError):
+                outward_axis(scene)
+
     def test_marginal_resample(self):
         from frozen_skills import settled_stop
         from unittest.mock import patch
