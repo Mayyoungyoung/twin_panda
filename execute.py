@@ -62,7 +62,7 @@ def run_trial(root,program):
             if stage=='pin1':
                 s.inspect_stop(run,progress,folder)
             data=skills.localize(stage,folder,refs)
-            check_registration(stage,data,scene,root)
+            check_registration(stage,data,scene)
             if stage=='stop':
                 delta=np.subtract(data['disparity']['raw']['rail'][0],previous['observations']['rail'][0])
                 if not np.max(np.linalg.norm(delta[:,:2],axis=1))<=1.5:

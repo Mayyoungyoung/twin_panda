@@ -16,15 +16,12 @@ def summarize(root, select=False):
         events=branch/'stages.jsonl'
         if not events.exists():
             continue
-        labels={}
         history=[]
         for line in events.read_text().splitlines():
             if not line.strip():
                 continue
             event=json.loads(line)
             history.append(event)
-            if event['event']=='verify':
-                labels[event['active']]=event
             rows.append([branch.name,event['event'],event.get('active',event.get('candidate',event.get('parent',''))),
                          ', '.join(event['remaining']),event.get('resumed_at',''),
                          (event.get('report') or {}).get('error','')])
@@ -52,6 +49,9 @@ def summarize(root, select=False):
                 if not (replay/'receipt.json').exists():
                     continue
                 fresh=load(replay/'receipt.json')
+                if replay.parent.name=='independent':
+                    rows.append([branch.name,'independent',name,name if fresh['verification']['accepted'] else '',
+                                '',(fresh.get('report') or {}).get('error','')])
                 if fresh['verification']['accepted'] is not True:
                     continue
                 choice=dict(name=name,entry=entry,scene_digest=layout['scene_digest'],

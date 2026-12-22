@@ -62,8 +62,11 @@ def main():
         call(SYS,'vision.py',root,'--survey')
     call(SIM,'planner.py',root,'build','generate','screen',secret=True)
     ENV.pop('DEEPSEEK_API_KEY',None)
-    call(SIM,'verify.py',root,'--budget',str(a.budget))
-    call(SYS,'execute.py',root,*(['--execute'] if a.execute else []))
+    try:
+        call(SIM,'verify.py',root,'--budget',str(a.budget))
+        call(SYS,'execute.py',root,*(['--execute'] if a.execute else []))
+    finally:
+        call(SYS,'report.py',root)
 
 
 if __name__=='__main__':

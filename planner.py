@@ -76,7 +76,7 @@ def generate(out):
     scene=prep.read(out/'scene.json')['poses_base_mm_deg']
     prompt=('Design 8 distinct Panda slide table assembly programs using one zero-based option index '
             'per stage. Return JSON {"plans":[[0,0,0,0,0],...]} with 8 different arrays. '
-            'Only integers. Keep the given part order. Favor stable centered grasps, feasible '
+            'Only integers from 0 to 11 inclusive, never 12. Keep the given part order. Favor stable centered grasps, feasible '
             'clearances and conservative insertion. Vary all five choices across programs. '
             'The simulator performs full insertion. Base frame x,y mm, yaw degrees: '+json.dumps(scene)+
             ' Ordered parts: '+json.dumps(ORDER)+' Skill catalog SI: '+json.dumps(catalog))

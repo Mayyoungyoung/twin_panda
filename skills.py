@@ -115,7 +115,7 @@ def limit(step,station,profile):
     step.speed=min(step.speed,cap/1.7)
 
 
-def check_registration(stage,data,scene,home):
+def check_registration(stage,data,scene):
     poses=scene['poses_base_mm_deg']
     key=PARTS[STAGES.index(stage)]
     if stage in ('carriage','stop'):
