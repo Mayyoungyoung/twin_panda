@@ -1,0 +1,11 @@
+runtime/
+runs/
+.env*
+*.log
+*.so
+__pycache__/
+*.pyc
+*.npz
+*.pt
+*.png
+*.jpg
