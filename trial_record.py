@@ -232,6 +232,18 @@ def generate(root):
         table(root/(folder+'.csv'),['指令编号','步骤','实测 Z mm','Z偏差 mm','Fz N','开口 mm','夹持反馈'],
               [[x['step'],x['label'],x['measured'][2][3]*1000,x['delta_mm'][2],
                 x['wrench'][2],x['width']*1000,x['held']] for x in feedback])
+    end=root/'pin_closeout'
+    home=read(end/'home.json',{})
+    release=read(end/'released.json',{})
+    if (read(end/'return/run.json',{}).get('status')=='complete'
+            and release.get('held') is False and home.get('is_grasped') is False):
+        text.extend(['','### 右销中断后收尾','',
+            f'原地松爪，上退并回 HOME。开口 {home["width_mm"]:.2f} mm，控制器状态为 {home["mode"]}，'
+            f'空爪静止外力矩峰值 {home["external_torque_peak_nm"]:.3f} N·m。'
+            '回位只记录设备状态，装配结果由现场记录。',
+            '[右销释放](pin_closeout/released.json) · [回位核验](pin_closeout/home.json)'])
+        history.extend([['右销收尾','原地松爪',name,'','右销','','','夹持反馈为空','','',''],
+                        ['右销收尾','回 HOME',name,'','右销','','',home['mode'],'','','']])
     table(root/'queue.csv',
           ['队列','事件','方案','仿真判定','故障或执行部件','失败调用','技能','失败原因或现场确认','恢复调用','尚待验证或本阶段保留','新增方案'],
           history)

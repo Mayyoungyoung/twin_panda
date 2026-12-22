@@ -158,10 +158,29 @@ class TestPipeline(unittest.TestCase):
 
     def test_arm_only_scale(self):
         profile=map_program(self.entry)['stop']
-        self.assertEqual(profile['transit_m_s'],.04)
+        self.assertAlmostEqual(profile['transit_m_s'],.064)
         self.assertEqual(profile['contact_m_s'],.0034)
         self.assertEqual(profile['jaw_m_s'],.005)
-        self.assertEqual(profile['joint_fraction'],.088)
+        self.assertAlmostEqual(profile['joint_fraction'],.1408)
+
+    def test_audit_rejects_degenerate_geometry(self):
+        from pose_audit import fit,compare
+        with self.assertRaisesRegex(ValueError,'three survey passes'):
+            compare({},[])
+        row=('rail1',1,'rail',np.zeros(2),np.zeros((2,6)),'view')
+        with self.assertRaisesRegex(ValueError,'insufficient multi-view'):
+            fit([row,row])
+
+    def test_audit_known_scale(self):
+        from pose_audit import fit
+        rng=np.random.default_rng(123)
+        rows=[]
+        expected=np.array([8.,-1.,.02,-.003,1-64./63.5,.006])
+        for i in range(10):
+            a=rng.normal(size=(2,6))
+            for name,x in [('stop1',0.),('stop2',63.5)]:
+                rows.append((name,i,'parts',np.array([x,0.])+a@expected,a,i))
+        np.testing.assert_allclose(fit(rows),expected,atol=1e-9)
 
     def test_marginal_resample(self):
         from frozen_skills import settled_stop
@@ -238,10 +257,19 @@ class TestPipeline(unittest.TestCase):
             for step in plan.steps:
                 if isinstance(step,s.Motion):
                     self.assertLess(step.seconds(step.points[0]),100)
-                    if step.linear_time is not None:
+                    if step.linear_time is None:
+                        q0,q1=step.points
+                        v=(q1-q0)/step.seconds(q0)
+                        self.assertLessEqual(np.max(abs(v))*1.875/.4,1.700001)
+                        for q in np.linspace(q0,q1,101):
+                            self.assertLessEqual(np.linalg.norm(s.kinematics(q)[1][:3]@v),.200001)
+                        previous=step.speed
+                        limit(step,s,profile)
+                        self.assertAlmostEqual(previous,step.speed)
+                    else:
                         origin=s.kinematics(step.points[0])[0]
                         distance=np.linalg.norm(origin[:3,3]-step.target[:3,3])
-                        self.assertLessEqual(distance,step.linear_time*.04+1e-8)
+                        self.assertLessEqual(distance,step.linear_time*.064+1e-8)
                         if step._taught_timing[0]<=.002:
                             self.assertLessEqual(distance,step.linear_time*profile['contact_m_s']+1e-8)
             if stage.startswith('pin'):

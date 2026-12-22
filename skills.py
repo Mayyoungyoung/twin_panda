@@ -9,10 +9,12 @@ PARTS = ('carriage','end_stop','pin_right','pin_left','handle')
 STAGES = ('carriage','stop','pin1','pin2','handle')
 PASSES = (1,2,3)
 ARM_SCALE = 2.
-TRAVEL_SCALE = 2*ARM_SCALE
+TRAVEL_SCALE = 2*ARM_SCALE*1.6
 SURVEY_JOINT = .044*3
 JOINT = .022*TRAVEL_SCALE
 FREE = .010*TRAVEL_SCALE
+JOINT_TCP_MAX = .200
+RAMP_ACCEL_MAX = 1.7
 SLIDE = .005*ARM_SCALE
 INSERT = .0017*ARM_SCALE
 JAW = .005
@@ -108,6 +110,23 @@ def limit(step,station,profile):
     speed,duration=step._taught_timing
     if step.linear_time is None:
         step.speed=min(speed*TRAVEL_SCALE,JOINT)
+        # The station builds straight joint segments with a 400 ms quintic
+        # velocity ramp. Limit TCP translation separately from joint rates.
+        if len(step.points)!=2:
+            raise ValueError('unsupported joint path')
+        q0,q1=step.points
+        if np.array_equal(q0,q1):
+            return  # No displacement, so no TCP or ramp velocity to bound.
+        t=step.seconds(q0)
+        if not np.isfinite(t) or t<=0:
+            raise ValueError('invalid joint duration')
+        v=(q1-q0)/t
+        amax=np.max(np.abs(v))*1.875/.4
+        peak=max(np.linalg.norm(station.kinematics(q)[1][:3]@v)
+                 for q in np.linspace(q0,q1,101))
+        if not np.isfinite([peak,amax]).all():
+            raise ValueError('invalid joint rate estimate')
+        step.speed/=max(1.,peak/JOINT_TCP_MAX,amax/RAMP_ACCEL_MAX)
         return
     if not np.isfinite(step.linear_time) or step.linear_time<0:
         raise ValueError('invalid duration')
