@@ -38,6 +38,17 @@ class TestPipeline(unittest.TestCase):
         with self.assertRaises(ValueError):
             map_program(self.entry)
 
+    def test_stereo_different_calibrations(self):
+        from repeatability import compare
+        with tempfile.TemporaryDirectory() as folder:
+            first,second=Path(folder)/'before',Path(folder)/'after'
+            for path in [first,second]:
+                path.mkdir()
+                (path/'T_ee_cam.txt').write_text('same')
+                (path/'stereo_calib.npz').write_text(path.name)
+            with self.assertRaisesRegex(ValueError,'calibration changed'):
+                compare(first,second)
+
     def test_upper(self):
         upper_only(s)
         with self.assertRaises(RuntimeError):
