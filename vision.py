@@ -2,9 +2,10 @@
 import shutil
 import sys
 import subprocess
+import time
 from pathlib import Path
 import numpy as np
-from skills import JOINT, PASSES
+from skills import SURVEY_JOINT, PASSES
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT/'runtime/skills'))
@@ -27,7 +28,7 @@ REGIONS={
 POSITIONS=('left','right','cross')
 
 
-def schedule():
+def schedule(legacy=False):
     views={}
     for k in PASSES:
         for region,points in REGIONS.items():
@@ -35,6 +36,9 @@ def schedule():
                 delta=np.zeros(3)
                 if k==2:
                     delta=np.array([.004,-.006,.007])
+                    if not legacy:
+                        delta[2]={'parts':(.007,.007,.007),'rail':(.007,.029,.021),
+                                  'handle':(.029,.007,.021)}[region][i]
                 if k==3:
                     delta=np.array([.003,.011,-.021 if i!=1 else .010])
                     if region=='rail':
@@ -72,14 +76,24 @@ def survey_path():
     plan=JointPlan(station.HOME)
     views=schedule()
     for name in route():
-        plan.joint(station.HOME if name=='home' else configuration(views[name]),JOINT)
+        plan.joint(station.HOME if name=='home' else configuration(views[name]),SURVEY_JOINT)
         m=plan.steps[-1]
+        seconds=max(.4,m.seconds(m.points[0]))
+        velocity=(m.points[-1]-m.points[0])/seconds
+        peak=0.
         if m.seconds(m.points[0])>100:
             raise ValueError('survey segment duration')
         for q in np.linspace(*m.points,201):
-            xyz=kinematics(q)[0][:3,3]
+            pose,jac=kinematics(q)
+            xyz=pose[:3,3]
+            peak=max(peak,float(np.linalg.norm(jac[:3]@velocity)))
             if not (np.all(xyz>[.26,-.23,.38]) and np.all(xyz<[.53,.28,.50])):
                 raise ValueError(f'{name} outside high corridor {xyz}')
+        if not np.isfinite(peak) or np.max(abs(velocity))*1.875/.4>1.7:
+            raise ValueError('survey ramp outside envelope')
+        if peak>.16:
+            m.speed*=.16/peak
+    print('Joint fractions',min(m.speed for m in plan.steps),max(m.speed for m in plan.steps))
     print('Survey segments and seconds',station.verify(plan,station.load_driver()))
     return plan
 
@@ -103,6 +117,7 @@ def capture_scene(dest,move):
                     or not np.allclose(q,step.points[-1],atol=.005,rtol=0)):
                     raise RuntimeError('survey tracking error')
                 if name!='home':
+                    time.sleep(.6)
                     capture(run,name)
                 else:
                     station.check_home(run)

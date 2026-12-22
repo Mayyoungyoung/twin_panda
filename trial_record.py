@@ -126,6 +126,13 @@ def generate(root):
     meta = read(root/'robot/run.json', {})
     progress = read(root/'robot/progress.json', {})
     calls = read(root/'robot/commands.json', [])
+    obs = read(root/'robot/feedback.json', [])
+    repeats = [x for x in obs if x.get('label')=='stationary stop recheck']
+    if repeats:
+        rechecked={x['step'] for x in repeats}
+        table(root/'stationary.csv',['指令编号','测量','Z偏差 mm','Fz N','开口 mm','采用复测'],
+              [[x['step'],x['label'],x['delta_mm'][2],x['wrench'][2],x['width']*1000,
+                x.get('recheck_accepted','')] for x in obs if x['step'] in rechecked])
     passed = [q+' / '+n for (q,n),r in results.items() if r.get('rollout')=='通过']
     double = [q+' / '+n for (q,n),r in results.items()
               if r.get('rollout')==r.get('fresh_draw')=='通过']
@@ -169,9 +176,10 @@ def generate(root):
     if meta.get('status')=='interrupted':
         history.append(['真机','控制会话中断',name,'',calls[-1]['stage'] if calls else '',
                         '','',meta.get('reason',''),'','',''])
-        obs = read(root/'robot/feedback.json', [])
         landing = read(root/'robot/stop_landing.json', {}).get('checks', [])
-        descent = [x for x in obs if x.get('label')=='fit stop']
+        latest={x['step']:x for x in repeats}
+        descent = [latest[x['step']] if x.get('recheck_accepted') else x
+                   for x in obs if x.get('label')=='fit stop']
         if landing and len(landing)==len(descent):
             data = [[x['step'], x['delta_mm'][2], x['wrench'][2], x['width']*1000,
                      min(g['corner_clearance_mm']), min(g['corner_gap_mm']), g['contact'], g['narrowing']]
@@ -185,6 +193,8 @@ def generate(root):
                 f'接触判据{"已" if contact else "未"}触发，夹爪{"出现" if narrow else "未出现"}收窄。'
                 f'刚性夹持模型估计最小侧向余量 {side:.3f} mm。无法仅据此判定碰柱或落座。',
                 '[逐步观测](stop_descent.csv)'])
+    if repeats:
+        text.append('[挡板原地复测记录](stationary.csv)')
     home = read(root/'closeout/home.json')
     release = read(root/'closeout/released.json')
     ret = read(root/'closeout/return/run.json', {})

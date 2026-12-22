@@ -9,8 +9,10 @@ PARTS = ('carriage','end_stop','pin_right','pin_left','handle')
 STAGES = ('carriage','stop','pin1','pin2','handle')
 PASSES = (1,2,3)
 ARM_SCALE = 2.
-JOINT = .022*ARM_SCALE
-FREE = .010*ARM_SCALE
+TRAVEL_SCALE = 2*ARM_SCALE
+SURVEY_JOINT = .044*3
+JOINT = .022*TRAVEL_SCALE
+FREE = .010*TRAVEL_SCALE
 SLIDE = .005*ARM_SCALE
 INSERT = .0017*ARM_SCALE
 JAW = .005
@@ -70,7 +72,7 @@ def map_program(entry):
             raise ValueError('invalid simulation speed')
         # The taught pickup, gripper force and contact frame are station parameters.
         # Scale arm travel while retaining the per-mode caps. Simulation depths never enter FCI.
-        out[stage]=dict(part=name,simulation=c,transit_m_s=min(FREE,speed*ARM_SCALE),
+        out[stage]=dict(part=name,simulation=c,transit_m_s=min(FREE,speed*TRAVEL_SCALE),
             contact_m_s=min(SLIDE if stage=='carriage' else INSERT,speed*ARM_SCALE),
             joint_fraction=JOINT,jaw_m_s=JAW,upper_only=stage in ('pin1','pin2'),
             actions=['initial_pose','preflight','grasp','transfer']+
@@ -105,21 +107,24 @@ def limit(step,station,profile):
         step._taught_timing=(step.speed,step.linear_time)
     speed,duration=step._taught_timing
     if step.linear_time is None:
-        step.speed=min(speed*ARM_SCALE,JOINT)
+        step.speed=min(speed*TRAVEL_SCALE,JOINT)
         return
     if not np.isfinite(step.linear_time) or step.linear_time<0:
         raise ValueError('invalid duration')
     # Driver uses normalized speed * 1.7 m/s. Preserve any longer IK time.
     start=station.kinematics(step.points[0])[0]
     distance=np.linalg.norm(step.target[:3,3]-start[:3,3])
-    cap=profile['transit_m_s']
+    # Retain the original scale near the fixture, including short probe lifts.
+    travel=speed>.005 and distance>=.03 and min(start[2,3],step.target[2,3])>.025
+    gain=TRAVEL_SCALE if travel else ARM_SCALE
+    cap=profile['transit_m_s']*gain/TRAVEL_SCALE
     if speed<=.005:
         cap=min(cap,SLIDE)
     if speed<=.002 or (speed<=.005 and distance<.03):
         cap=min(cap,profile['contact_m_s'])
     peak=np.max(abs(np.diff(step.points,axis=0))/station.JOINT_RATES)
-    step.linear_time=max(duration/ARM_SCALE,distance/cap,1.05*peak*(len(step.points)-1)/JOINT)
-    step.speed=min(speed*ARM_SCALE,cap/1.7)
+    step.linear_time=max(duration/gain,distance/cap,1.05*peak*(len(step.points)-1)/(.022*gain))
+    step.speed=min(speed*gain,cap/1.7)
 
 
 def check_survey_age(path,expected_hash,now):

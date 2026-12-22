@@ -28,7 +28,7 @@ def inputs(camera,live):
     files=[*CALIB,'run.json','hand.json']
     if (camera/'views.json').is_file():
         specs=vision.read(camera/'views.json')
-        if specs!=schedule():
+        if specs!=schedule() and (live or specs!=schedule(legacy=True)):
             raise ValueError('unexpected view configuration')
         names=[n for n in route() if n!='home']
         files+=['views.json']
@@ -165,6 +165,50 @@ def locators(view,holes,coef):
     return np.array(rows)
 
 
+def common_rim(view, tag):
+    """Match both rectified pin caps at a shared apparent radius, independently in XY."""
+    ref,h,r=TARGETS[tag]
+    expected=np.r_[ref[:2,3]*1000,h]
+    profiles=[]
+    sizes=np.linspace(.82,1.12,15)*r*view.project(expected,0)[1]
+    for i,im in enumerate(view.images):
+        score,center,_=locate(im,*view.project(expected,i),tag,r)
+        if score<.60:
+            raise ValueError('ambiguous pin rim')
+        x,y=np.rint(center).astype(int)
+        n=int(np.ceil(sizes.max()))+11
+        crop=im[y-n:y+n+1,x-n:x+n+1]
+        if crop.shape[:2]!=(2*n+1,2*n+1):
+            raise ValueError('pin rim out of view')
+        gray=cv2.GaussianBlur(.65*cv2.cvtColor(crop,cv2.COLOR_BGR2GRAY).astype('f')+
+                              .35*crop[:,:,0].astype('f'),(5,5),1.)
+        dx=-cv2.Sobel(gray,cv2.CV_32F,1,0)/8
+        dy=-cv2.Sobel(gray,cv2.CV_32F,0,1)/8
+        mag=np.sqrt(dx*dx+dy*dy+2.5**2)
+        m=n-6
+        b,a=np.mgrid[-m:m+1,-m:m+1].astype('f')
+        dist=np.hypot(a,b)
+        hits=[]
+        for size in sizes:
+            kernel=np.exp(-.5*(dist-size)**2).astype('f')
+            kernel/=kernel.sum()*np.maximum(dist,1)
+            response=(cv2.matchTemplate(dx/mag,a*kernel,cv2.TM_CCORR)+
+                      cv2.matchTemplate(dy/mag,b*kernel,cv2.TM_CCORR))
+            _,peak,_,(u,v)=cv2.minMaxLoc(response)
+            if min(u,v,12-u,12-v)<1:
+                hits.append((0.,center))
+                continue
+            def offset(lo,hi):
+                return .5*(hi-lo)/max(2*peak-hi-lo,1e-8)
+            uv=np.array([x-6+u+offset(response[v,u-1],response[v,u+1]),
+                         y-6+v+offset(response[v-1,u],response[v+1,u])])
+            hits.append((peak,uv))
+        profiles.append(hits)
+    pair=max(zip(*profiles),key=lambda p:min(p[0][0],p[1][0]))
+    uv=np.array([item[1] for item in pair])
+    return [dict(image_xy=uv,xyz=view.reconstruct(*uv),scores=[p[0] for p in pair])]
+
+
 def one_view(folder,spec):
     region=spec['region']
     v=View(folder,folder/'pair0.png')
@@ -186,7 +230,7 @@ def one_view(folder,spec):
         batch={}
         try:
             for frame in frames:
-                hits=measure(frame,tag)
+                hits=common_rim(frame,tag) if tag in ('pin1','pin2') else measure(frame,tag)
                 for i,pt in enumerate(hits):
                     name=tag+(str(i+1) if len(hits)==2 else '')
                     h=12. if tag=='rail' else TARGETS[tag][1]

@@ -56,7 +56,8 @@ class TestPipeline(unittest.TestCase):
 
     def test_survey(self):
         plan=survey_path()
-        self.assertTrue(all(isinstance(m,s.Motion) and m.speed<=.044 for m in plan.steps))
+        self.assertTrue(all(isinstance(m,s.Motion) and m.speed<=.132 for m in plan.steps))
+        self.assertAlmostEqual(max(m.speed for m in plan.steps),.132)
 
     def test_no_archived_handoff(self):
         with tempfile.TemporaryDirectory() as d:
@@ -143,10 +144,44 @@ class TestPipeline(unittest.TestCase):
 
     def test_arm_only_scale(self):
         profile=map_program(self.entry)['stop']
-        self.assertEqual(profile['transit_m_s'],.02)
+        self.assertEqual(profile['transit_m_s'],.04)
         self.assertEqual(profile['contact_m_s'],.0034)
         self.assertEqual(profile['jaw_m_s'],.005)
-        self.assertEqual(profile['joint_fraction'],.044)
+        self.assertEqual(profile['joint_fraction'],.088)
+
+    def test_marginal_resample(self):
+        from frozen_skills import settled_stop
+        from unittest.mock import patch
+        def reading(z=.225,f=.4,x=.25):
+            return dict(held=True,width=.0235,wrench=[0,0,f,0,0,0],delta_mm=[x,.4,z])
+        first=reading()
+        with patch.object(s,'sleep',lambda _: None):
+            for value in [reading(),reading(.21,-1),reading(.21,x=.9),reading(.10)]:
+                self.assertIs(settled_stop(first,lambda:value),first)
+            for value in [reading(.27),reading(.225,-1.),reading(.225,x=10)]:
+                self.assertIs(settled_stop(value,lambda:self.fail('hard trip')),value)
+            last=reading(.21)
+            seq=iter([reading(.21),reading(.21),last])
+            self.assertIs(settled_stop(first,lambda:next(seq)),last)
+            seq=iter([reading(.21),reading(.21),reading()])
+            self.assertIs(settled_stop(first,lambda:next(seq)),first)
+
+    def test_stereo_shared_radius_preserves_epipolar_check(self):
+        import cv2
+        from fusion import common_rim,View
+        def disk(x,y):
+            a=np.zeros((200,200,3),np.uint8)
+            cv2.circle(a,(x,y),18,(245,245,245),-1,cv2.LINE_AA)
+            return a
+        view=SimpleNamespace(images=[disk(120,100),disk(80,101)],
+                             project=lambda xyz,i:(np.array([120-40*i,100]),2.),
+                             fb=10000,point=lambda a,b:np.r_[a,b])
+        view.reconstruct=lambda a,b:View.reconstruct(view,a,b)
+        hit=common_rim(view,'pin1')[0]
+        np.testing.assert_allclose(hit['image_xy'],[[120,100],[80,101]],atol=.15)
+        view.images[1]=disk(80,106)
+        with self.assertRaises(ValueError):
+            common_rim(view,'pin1')
 
     def test_limit_applied_once(self):
         profile=map_program(self.entry)['stop']
@@ -192,7 +227,9 @@ class TestPipeline(unittest.TestCase):
                     if step.linear_time is not None:
                         origin=s.kinematics(step.points[0])[0]
                         distance=np.linalg.norm(origin[:3,3]-step.target[:3,3])
-                        self.assertLessEqual(distance,step.linear_time*.02+1e-8)
+                        self.assertLessEqual(distance,step.linear_time*.04+1e-8)
+                        if step._taught_timing[0]<=.002:
+                            self.assertLessEqual(distance,step.linear_time*profile['contact_m_s']+1e-8)
             if stage.startswith('pin'):
                 place,jaw,retreat,home=plan.steps[-4:]
                 self.assertAlmostEqual(place.target[2,3],.043)

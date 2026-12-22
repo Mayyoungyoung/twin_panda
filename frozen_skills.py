@@ -4,6 +4,30 @@ from vision import station as s,save_json
 from skills import upper_only
 
 
+def settled_stop(first, sample, baseline=None):
+    """No movement during sampling. A persistent discrepancy remains a stop."""
+    def bounded(x):
+        return (x['held'] and np.linalg.norm(x['delta_mm'])<=.7
+                and -.85 < x['wrench'][2] < 1.65
+                and np.linalg.norm(x['wrench'][:3])<7
+                and np.linalg.norm(x['wrench'][3:])<2.8
+                and not s.stop_narrowing(baseline or first['width'],x['width'])
+                and abs(x['width']-first['width'])<.00004)
+    if not (.22 < first['delta_mm'][2] <= .25 and bounded(first)):
+        return first
+    rows=[first]
+    for _ in range(3):
+        s.sleep(.2)
+        obs=sample()
+        if not bounded(obs) or s.contact(obs['delta_mm'][2],obs['wrench'][2]):
+            return first
+        rows.append(obs)
+    if (np.max(np.ptp([x['delta_mm'] for x in rows],axis=0))>.05 or
+            np.ptp([x['wrench'][2] for x in rows])>.3):
+        return first
+    return rows[-1]
+
+
 def complete(data):
     if data['stage']!='carriage':
         return s.complete(data)
@@ -62,7 +86,22 @@ def seat_stop(run,sensor,data,top,hold):
     if (not np.min(projection['corner_clearance_mm'])>0
         or not np.linalg.norm(projection['center_error_mm'][:2])<=.20):
         raise RuntimeError('stop not centered; hold above posts')
-    return s.land_verified(run,sensor,top,hold,pick,seat,center,np.zeros(2),before,tracking)
+    # Bind a local feedback function to the station's existing landing routine.
+    # No mutation of the shared driver or other stages' contact logic.
+    from types import FunctionType
+    def feedback(session,reader,label,holding):
+        initial=s.feedback(session,reader,label,holding)
+        if label!='fit stop' or not holding:
+            return initial
+        def sample():
+            return s.feedback(session,reader,'stationary stop recheck',True)
+        result=settled_stop(initial,sample,hold['peak_width_m'])
+        initial['recheck_accepted']=result is not initial
+        return result
+    original=s.land_verified
+    land=FunctionType(original.__code__,dict(original.__globals__,feedback=feedback),
+                      original.__name__,original.__defaults__,original.__closure__)
+    return land(run,sensor,top,hold,pick,seat,center,np.zeros(2),before,tracking)
 
 
 def upper_pin(run,sensor,data,top):
