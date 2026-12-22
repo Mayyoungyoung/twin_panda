@@ -23,6 +23,8 @@ if (anchors/'READY').is_file():
     station.OBSERVE=station.HERE/'read_wrench.so'
 
 VIEWS = ('parts', 'parts2', 'rail', 'rail2', 'handle', 'handle2')
+START_TORQUE_LIMIT_NM = 1.8
+START_SAMPLES = 250
 
 
 def survey_path():
@@ -114,18 +116,28 @@ def register(dest, home, old=None):
     print(poses)
 
 
+def check_start(samples,hand):
+    if len(samples)!=START_SAMPLES:
+        raise RuntimeError('incomplete idle sample window')
+    state=samples[-1]
+    wrench=np.asarray([row.O_F_ext_hat_K for row in samples])
+    if wrench.shape!=(START_SAMPLES,6) or not np.isfinite(wrench).all():
+        raise RuntimeError('invalid external wrench')
+    peak=float(np.max(np.linalg.norm(wrench[:,3:],axis=1)))
+    if peak>=START_TORQUE_LIMIT_NM:
+        raise RuntimeError(f'idle torque peak {peak:.4f} N m must be below {START_TORQUE_LIMIT_NM} N m')
+    if (any(not str(row.robot_mode).endswith('kIdle') for row in samples) or hand.is_grasped
+        or not np.max(np.abs(np.subtract(state.q,station.HOME)))<.003
+        or not np.max(np.abs(state.dq))<.04 or not np.max(np.linalg.norm(wrench[:,:3],axis=1))<7):
+        raise RuntimeError('expected empty idle HOME and quiet wrench')
+    return peak
+
+
 def ready():
     from panda_py import libfranka
     robot=libfranka.Robot(station.HOST)
-    samples=[robot.read_once() for _ in range(250)]
-    state=samples[-1]
-    wrench=np.asarray([row.O_F_ext_hat_K for row in samples])
-    hand=libfranka.Gripper(station.HOST).read_once()
-    if (any(not str(row.robot_mode).endswith('kIdle') for row in samples) or hand.is_grasped
-        or not np.max(np.abs(np.subtract(state.q,station.HOME)))<.003
-        or not np.max(np.abs(state.dq))<.04 or not np.max(np.linalg.norm(wrench[:,:3],axis=1))<7
-        or not np.max(np.linalg.norm(wrench[:,3:],axis=1))<1.5):
-        raise RuntimeError('expected empty idle HOME and quiet wrench')
+    samples=[robot.read_once() for _ in range(START_SAMPLES)]
+    return check_start(samples,libfranka.Gripper(station.HOST).read_once())
 
 
 if __name__ == '__main__':

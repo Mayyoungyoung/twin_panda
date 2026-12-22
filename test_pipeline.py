@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import numpy as np
 from skills import PARTS, STAGES, map_program, upper_only, limit, validated, digest
-from vision import station as s, survey_path
+from vision import station as s, survey_path, check_start, START_SAMPLES
 from execute import check_plan
 
 
@@ -20,6 +20,18 @@ class TestPipeline(unittest.TestCase):
             self.entry['proposal']['choices']['handle']['speed']=x
             with self.assertRaises(ValueError):
                 map_program(self.entry)
+
+    def test_start_torque(self):
+        def state(t):
+            return SimpleNamespace(robot_mode='kIdle',q=s.HOME,dq=np.zeros(7),
+                                   O_F_ext_hat_K=[0,0,0,*t])
+        hand=SimpleNamespace(is_grasped=False)
+        rows=[state([0,0,1.79])]*START_SAMPLES
+        self.assertAlmostEqual(check_start(rows,hand),1.79)
+        for t in ([1.8,0,0],[1.3,1.3,0],[np.nan,0,0]):
+            rows[17]=state(t)
+            with self.assertRaises(RuntimeError):
+                check_start(rows,hand)
 
     def test_order(self):
         self.entry['proposal']['order'].reverse()
