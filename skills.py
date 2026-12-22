@@ -141,7 +141,39 @@ def check_survey_age(path,expected_hash,now):
         raise RuntimeError('snapshot expired or invalid')
 
 
-def snapshot(root):
+def verify_stop_handoff(root,scene):
+    """Only the recorded stop relief, in-place release and empty return qualify."""
+    arm=root/'robot'
+    close=root/'closeout'
+    if any(p.exists() for p in (root/'after_stop',arm/'STOP',close/'STOP',arm/'pin1',
+                                 arm/'pin2',arm/'handle')):
+        raise RuntimeError('handoff already used or stopped')
+    progress=load(arm/'progress.json')
+    obs=load(arm/'feedback.json')[-1]
+    before=load(close/'before.json')
+    released=load(close/'released.json')
+    ret=load(close/'return/run.json')
+    home=load(close/'home.json')
+    meta=load(arm/'run.json')
+    cmd=load(arm/'commands.json')[-1]
+    if not (load(arm/'initial.json')['scene_digest']==digest(scene)
+            and meta['status']=='interrupted'
+            and set(progress)=={'carriage'} and progress['carriage']['mode']=='release'
+            and obs['label']=='stop unload' and obs['held'] is True
+            and cmd['step']==obs['step'] and cmd['action']=='line'
+            and before['held'] is True and abs(before['width']-obs['width'])<.0004
+            and np.allclose(before['q'],cmd['q_final'],atol=.0008,rtol=0)
+            and released['held'] is False and released['width']>=before['width']+.011
+            and np.allclose(before['q'],released['q'],atol=.0008,rtol=0)
+            and ret['status']=='complete' and ret['run']=='released_vertical_return'
+            and meta['end_monotonic_ns']<ret['start_monotonic_ns']<ret['end_monotonic_ns']
+            and home['mode'].endswith('kIdle') and home['is_grasped'] is False
+            and abs(home['width_mm']*.001-released['width'])<.0004
+            and home['max_joint_error_rad']<.003 and home['external_torque_peak_nm']<2.8):
+        raise RuntimeError('incomplete stop release or HOME evidence')
+
+
+def snapshot(root,*,after_stop=False):
     """Read only metadata after initial sync. Never reopen images or camera."""
     import time
     root=Path(root)
@@ -164,6 +196,8 @@ def snapshot(root):
             and set(scene['poses_base_mm_deg'])==set(PARTS)|{'guide_base','wipe_tool'}):
         raise RuntimeError('incomplete, offline or modified initial snapshot')
     check_survey_age(root/'camera/run.json',obs['files']['run.json'],time.time())
-    if (root/'robot').exists() or (root/'STOP').exists():
+    if (root/'STOP').exists() or ((root/'robot').exists() and not after_stop):
         raise RuntimeError('snapshot already used or stopped')
+    if after_stop:
+        verify_stop_handoff(root,scene)
     return scene

@@ -41,8 +41,11 @@ python3 sync_twin.py --capture
 | `python3 experiment.py --execute` | 新巡拍后规划，通过双次仿真及五阶段预检后开始真机装配 |
 | `python3 experiment.py --execute --from-sync runs/本轮目录` | 使用刚完成且未使用的同步结果，规划并执行，无再次巡拍 |
 | `python3 execute.py runs/本轮目录 --execute` | 已用 --survey 完成规划后，仅执行该轮已核验方案 |
+| `python3 execute.py runs/本轮目录 --after-stop` | 仅预检挡板保护回抬、现场确认释放并空爪回 HOME 后的单次续跑资格 |
 | `python3 report.py runs/本轮目录` | 汇总各队列到 summary.csv，无运动 |
 | `python3 trial_record.py runs/本轮目录` | 从已有回执和事件日志生成中文实验记录，不连接设备或改变选择 |
+
+挡板回抬后的续跑仅适用于现场监督、同一工位、同一小时内的同一方案。须有本轮 closeout 记录，确认挡板松开后已落座、滑块在轨、剩余部件未移动。加 `--execute` 才能进入交互确认，继续右销、左销和手柄。续跑日志另存 after_stop，禁止再次使用。其他中断不能用此入口恢复。
 
 实验记录见 `trial_record.md`。其中 `ranking.csv` 保存 DeepSeek 选项和 MLP 排序，`queue.csv` 逐事件列出当前方案、剩余方案和新入队的修复，`repairs.csv` 逐项比较子方案与直接父方案的参数变化，记录恢复调用及验证结果。调用编号从 0 开始。并行仿真时，主队列和各分支的余项分别统计。未尝试、未通过、没有回执分开记录。真机只记录指令、控制器状态及回 HOME 的进度，现场成败另行手记。
 

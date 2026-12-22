@@ -59,30 +59,39 @@ def verify_assembly(root,stage):
         raise RuntimeError('assembly not confirmed')
 
 
-def run_trial(root,program,scene,checks):
+def run_trial(root,program,scene,checks,*,after_stop=False):
     sys.addaudithook(deny_old_vision)
     s.capture=s.collect=s.localize=s.read_hover=s.pin_observe=block_camera
     s.cv2.VideoCapture=block_camera
     if not sys.stdin.isatty():
         raise RuntimeError('supervised execution requires interactive terminal')
     sensor=s.read_sensor()
-    if snapshot(root)!=scene:
+    if after_stop:
+        verify_assembly(root,'stop')
+    if snapshot(root,after_stop=after_stop)!=scene:
         raise RuntimeError('snapshot changed')
     for key,relative in [('T_ee_cam.txt','handeye_result/T_ee_cam.txt'),('stereo_calib.npz','output/stereo_calib.npz')]:
         if hashlib.sha256((s.CALIB/relative).read_bytes()).hexdigest()!=scene['calibration'][key]:
             raise RuntimeError('active calibration changed; new survey required')
     data=stage_data(scene)
     print('Idle peak torque N m',ready(),flush=True)
-    with s.session(s.HOST,'TwinSift',root/'robot',video=False) as run:
+    stages=STAGES[2:] if after_stop else STAGES
+    folder_name='after_stop' if after_stop else 'robot'
+    with s.session(s.HOST,'TwinSift',root/folder_name,video=False) as run:
         run.feedback=[]
         run.auto=True
         progress={}
-        save_json(run.root/'initial.json',dict(scene_digest=digest(scene),camera_policy='initial_only'))
+        save_json(run.root/'initial.json',dict(scene_digest=digest(scene),camera_policy='initial_only',
+                  stop_release_confirmed=after_stop,stages=stages))
+        if after_stop:
+            h=run.rec.hand.read_once()
+            if h.is_grasped or not abs(h.width-load(root/'closeout/released.json')['width'])<.0004:
+                raise RuntimeError('hand changed since release')
         original=run.play
 
         def guarded(plan):
             for step in plan.steps:
-                if (root/'STOP').exists():
+                if (root/'STOP').exists() or (run.root/'STOP').exists():
                     raise RuntimeError('STOP before next command')
                 if isinstance(step,str):
                     run.stage=step
@@ -100,7 +109,7 @@ def run_trial(root,program,scene,checks):
                 if isinstance(step,s.Jaw) and step.action=='release' and run.rec.hand.read_once().is_grasped:
                     raise RuntimeError('release unconfirmed')
         run.play=guarded
-        for index,stage in enumerate(STAGES):
+        for index,stage in enumerate(stages):
             s.check_home(run)
             upper_only(s)
             profile=program[stage]
@@ -113,7 +122,7 @@ def run_trial(root,program,scene,checks):
             s.check_home(run)
             progress[stage]['last_command']=len(run.targets)
             save_json(run.root/'progress.json',progress)
-            print('Returned HOME. Remaining',STAGES[index+1:],flush=True)
+            print('Returned HOME. Remaining',stages[index+1:],flush=True)
             verify_assembly(root,stage)
             if stage in ('stop','pin1','pin2'):
                 progress[stage]['confirmed_from_outside']=True
@@ -125,21 +134,26 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('out',type=Path)
     p.add_argument('--execute',action='store_true')
+    p.add_argument('--after-stop',action='store_true',help='one supervised continuation after documented release and return')
     args=p.parse_args()
     root=args.out.resolve()
-    scene=snapshot(root)
+    scene=snapshot(root,after_stop=args.after_stop)
     chosen=root/'accepted.json' if (root/'accepted.json').exists() else root/'selected.json'
     entry=validated(root,chosen)
     upper_only(s)
     program=map_program(entry)
     checks=preflight(stage_data(scene),program,s.load_driver())
-    save_json(root/'mapping.json',program)
-    save_json(root/'preflight.json',checks)
+    if args.after_stop:
+        if checks!=load(root/'preflight.json') or program!=load(root/'mapping.json'):
+            raise RuntimeError('mapping or preflight changed')
+    else:
+        save_json(root/'mapping.json',program)
+        save_json(root/'preflight.json',checks)
     print('Preflight complete',entry['proposal']['name'],list(program))
     if args.execute:
         with (Path.home()/'.twingraph_panda_sliding_table.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            run_trial(root,program,scene,checks)
+            run_trial(root,program,scene,checks,after_stop=args.after_stop)
 
 
 if __name__=='__main__':

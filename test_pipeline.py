@@ -38,6 +38,20 @@ class TestPipeline(unittest.TestCase):
         with self.assertRaises(ValueError):
             map_program(self.entry)
 
+    def test_handoff_is_single_use(self):
+        from skills import verify_stop_handoff
+        with tempfile.TemporaryDirectory() as folder:
+            d=Path(folder)
+            for marker in ('after_stop','robot/pin1','robot/STOP','closeout/STOP'):
+                flag=d/marker
+                flag.parent.mkdir(exist_ok=True)
+                flag.touch()
+                with self.assertRaisesRegex(RuntimeError,'already used'):
+                    verify_stop_handoff(d,{})
+                flag.unlink()
+            with self.assertRaises(FileNotFoundError):
+                verify_stop_handoff(d,{})
+
     def test_stereo_different_calibrations(self):
         from repeatability import compare
         with tempfile.TemporaryDirectory() as folder:

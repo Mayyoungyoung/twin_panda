@@ -211,6 +211,27 @@ def generate(root):
             '[释放记录](closeout/released.json) · [回位记录](closeout/home.json)'])
         history.extend([['收尾','原地松爪',name,'','','','','','','',''],
                         ['收尾','回 HOME',name,'','','','',home['mode'],'','','']])
+    for folder, label in [('after_stop','挡板落座后续跑'),('pin_check','右销低速复核')]:
+        path=root/folder
+        event=read(path/'run.json')
+        if not event:
+            continue
+        actions=read(path/'commands.json',[])
+        feedback=read(path/'feedback.json',[])
+        text.extend(['','### '+label,'',
+            f'控制会话状态为 {event["status"]}，共 {len(actions)} 条指令。',
+            event.get('reason',''),f'[动作记录]({folder}/commands.json) · [反馈记录]({folder}/feedback.json)'])
+        if read(path/'initial.json',{}).get('stop_release_confirmed'):
+            history.append([label,'现场确认',name,'','挡板','','','松爪后已平稳落座','',name,''])
+        for key,action in read(path/'progress.json',{}).items():
+            history.append([label,'已回 HOME',name,'',REAL[key],'','',
+                            '现场确认落座' if action.get('confirmed_from_outside') else '','',name,''])
+        if event['status']=='interrupted':
+            history.append([label,'控制会话中断',name,'',actions[-1]['stage'] if actions else '',
+                            '','',event.get('reason',''),'','',''])
+        table(root/(folder+'.csv'),['指令编号','步骤','实测 Z mm','Z偏差 mm','Fz N','开口 mm','夹持反馈'],
+              [[x['step'],x['label'],x['measured'][2][3]*1000,x['delta_mm'][2],
+                x['wrench'][2],x['width']*1000,x['held']] for x in feedback])
     table(root/'queue.csv',
           ['队列','事件','方案','仿真判定','故障或执行部件','失败调用','技能','失败原因或现场确认','恢复调用','尚待验证或本阶段保留','新增方案'],
           history)
