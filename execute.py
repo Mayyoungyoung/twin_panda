@@ -21,6 +21,8 @@ def check_plan(plan, profile, lib):
 
 
 def checkpoint(root,program):
+    if (root/'resume_stop').exists():
+        raise RuntimeError('stop checkpoint already consumed; inspect the latest run and grip state')
     src=root/'robot'
     meta=load(src/'run.json')
     history=load(src/'progress.json')

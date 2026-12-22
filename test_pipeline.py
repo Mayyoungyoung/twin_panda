@@ -72,6 +72,14 @@ class TestPipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 limit(v,s,{})
 
+    def test_spent_checkpoint(self):
+        from execute import checkpoint
+        with tempfile.TemporaryDirectory() as path:
+            root=Path(path)
+            (root/'resume_stop').mkdir()
+            with self.assertRaisesRegex(RuntimeError,'already consumed'):
+                checkpoint(root,{})
+
     def test_old_paths_rejected(self):
         from execute import deny_old_vision
         for name in ('/runtime/anchors/image.png','/home/user/sliding_table_runs/pair0.png',

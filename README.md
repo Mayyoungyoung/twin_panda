@@ -40,7 +40,9 @@ python3 experiment.py --test
 
 ## 记录与复现
 
-本轮发生过滑块松爪回位后、挡板空爪巡拍时视觉拒绝。只读检查使用 `python3 diagnose.py runs/live01 --idle`，检查点预览使用 `python3 execute.py runs/live01 --resume-stop`。原始双目观测、标定和静止力矩均需复核。若工位或负载已变化，旧方案失效。只有维持原工位、滑块状态已人工确认、现场排查完成、满足启动条件且仍在本轮一小时有效期内，才可在检查点预览命令后追加 `--execute`，这会驱动机械臂从挡板重新巡拍。不要在滑块仍在导轨上时启动全新装配。若需更换标定应先复位并重新建模。
+本轮 live01 的挡板续跑检查点已经用过。续跑期间通过高位和近景检查，随后下放触发接触保护，执行回抬后中断。请勿重放。只读检查可用 `python3 diagnose.py runs/live01 --idle`。续跑目录 resume_stop 下的 run.json、feedback.json、stop_hover.json 和 stop_landing.json 记录末次状态。工位库打印的“相对成功图”是原有文字，本流程实际使用同轮 stop/empty_hover 的三帧中位图。
+
+以后仅在滑块已释放、返回空爪 HOME、首次挡板空爪巡拍中断的情况下，才可用 `python3 execute.py runs/实验目录 --resume-stop` 预览尚未用过的检查点。现场保持原状、人工确认滑块状态和监护条件、仍在本轮一小时有效期内且通过启动检查，才可追加 `--review-near --execute` 从挡板重新巡拍。开始续跑后该检查点失效。不要在滑块仍在导轨上时启动全新装配。若需更换标定应先复位并重新建模。
 
 在 901 可用 `MUJOCO_GL=egl ~/twinsift_repair_20261103/venv/bin/python preview.py runs/实验目录` 导出独立场景。初态保存在 scene.xml 的 recorded_start 关键帧，预览目录只允许新建。
 
