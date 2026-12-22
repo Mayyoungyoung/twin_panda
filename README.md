@@ -38,6 +38,10 @@ python3 experiment.py --test
 - 近景无法直接拿高位照片匹配。near.py 在挡板和一号销抓取之前，先沿预检的转运路径空爪到悬停位，静止拍三帧，原路回 HOME。参考图用于检测相对于本轮目标的偏差，不能证明初始场景的绝对定位精度。销杆用本次夹持后的高位照片检查转运过程中是否变化。缺失或不一致即停止，无历史模板回退。
 - 追加 `--review-near` 可在空爪回位后暂停检查各阶段 empty_hover 下的照片和 check.json。确认后将终端显示的一次性字符串写入该工序目录的 review.txt。180 秒超时后本次流程结束。仅用于本次人工复核，勿预置确认文件。
 
+## 挡板接触后的离线复核
+
+`python3 review_stop.py runs/live01 --board-mm 1 --observed-side outer` 仅从本轮数字孪生、夹持与回抬记录、static_inspection/unloaded 静止测量计算候选偏移的四角水平净距。outer 表示现场观察到远离木板的一侧受阻。单位为毫米，geometric_mm 为名义几何间隙，with_station_reserve_mm 还扣除工位预留量。负数表示预计干涉或余量不足。模型假设刚性夹持，柱高沿用工位的 11 毫米。观察侧只作记录，不能据此推断精确偏移或接触已解除。该命令不连接设备，不生成运动命令。
+
 ## 记录与复现
 
 本轮 live01 的挡板续跑检查点已经用过。续跑期间通过高位和近景检查，随后下放触发接触保护，执行回抬后中断。请勿重放。只读检查可用 `python3 diagnose.py runs/live01 --idle`。续跑目录 resume_stop 下的 run.json、feedback.json、stop_hover.json 和 stop_landing.json 记录末次状态。工位库打印的“相对成功图”是原有文字，本流程实际使用同轮 stop/empty_hover 的三帧中位图。
