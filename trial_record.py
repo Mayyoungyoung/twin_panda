@@ -52,7 +52,7 @@ def details(root, entries):
                 if event == 'rollout':
                     parents[name] = read(path/'entry.json', parents.get(name))
                     failures[name] = report
-                verdict = '通过' if result['accepted'] else '未通过'
+                verdict = {True:'通过',False:'未通过',None:'未判定'}[result['accepted']]
                 results.setdefault((queue, name), {})[event] = verdict
             if event == 'verify':
                 results.setdefault((queue, name), {})
@@ -151,6 +151,9 @@ def generate(root):
         miss = ['、'.join(n for n,r in attempts.items() if r.get(test)=='未通过')
                 for test in ('rollout','fresh_draw')]
         text.append('| '+' | '.join(x or '—' for x in [q,'、'.join(attempts),*miss,pending])+' |')
+    incomplete = [q+' / '+n for q,_,n,v,*_ in history if v=='未判定']
+    if incomplete:
+        text.append('\n以下验证没有给出通过或失败判定，未计入通过数或失败数。\n\n'+'、'.join(incomplete))
     text.extend(['', '## 仿真失败与修复', ''])
     for q,event,n,v,part,failure,skill,error,*_ in history:
         if v != '未通过':

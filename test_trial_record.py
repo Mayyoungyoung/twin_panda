@@ -68,6 +68,11 @@ class TestTrialRecord(unittest.TestCase):
             with (root/'queue.csv').open(encoding='utf-8-sig') as f:
                 queue=list(csv.reader(f))
             self.assertEqual([r[1] for r in queue[-3:]],['控制会话中断','原地松爪','回 HOME'])
+            (root/'branches/P01').mkdir(parents=True)
+            (root/'branches/P01/stages.jsonl').write_text(json.dumps(dict(
+                event='rollout',candidate='P01',result=dict(accepted=None),remaining=[])))
+            generate(root)
+            self.assertIn('未判定', (root/'queue.csv').read_text(encoding='utf-8-sig'))
 
 
 if __name__=='__main__':
