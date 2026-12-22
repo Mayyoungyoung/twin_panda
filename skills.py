@@ -7,10 +7,12 @@ import numpy as np
 
 PARTS = ('carriage','end_stop','pin_right','pin_left','handle')
 STAGES = ('carriage','stop','pin1','pin2','handle')
-JOINT = .022
-FREE = .010
-SLIDE = .005
-INSERT = .0017
+PASSES = (1,2,3)
+ARM_SCALE = 2.
+JOINT = .022*ARM_SCALE
+FREE = .010*ARM_SCALE
+SLIDE = .005*ARM_SCALE
+INSERT = .0017*ARM_SCALE
 JAW = .005
 
 
@@ -67,11 +69,11 @@ def map_program(entry):
         if not math.isfinite(speed) or speed<=0:
             raise ValueError('invalid simulation speed')
         # The taught pickup, gripper force and contact frame are station parameters.
-        # Only reduce transit/contact speeds. Simulation depths never enter FCI.
-        out[stage]=dict(part=name,simulation=c,transit_m_s=min(FREE,speed),
-            contact_m_s=min(SLIDE if stage=='carriage' else INSERT,speed),
+        # Scale arm travel while retaining the per-mode caps. Simulation depths never enter FCI.
+        out[stage]=dict(part=name,simulation=c,transit_m_s=min(FREE,speed*ARM_SCALE),
+            contact_m_s=min(SLIDE if stage=='carriage' else INSERT,speed*ARM_SCALE),
             joint_fraction=JOINT,jaw_m_s=JAW,upper_only=stage in ('pin1','pin2'),
-            actions=['survey','locate','preflight','grasp','transfer']+
+            actions=['initial_pose','preflight','grasp','transfer']+
                 (['upper_insert','release','retreat'] if stage in ('pin1','pin2')
                  else ['align','release','retreat'])+['home'])
     return out
@@ -97,8 +99,13 @@ def limit(step,station,profile):
         return
     if not isinstance(step,station.Motion) or not np.isfinite(step.points).all():
         raise ValueError('motion contract')
+    # Preflight and execution may visit the same object. Always apply the
+    # arm scale to its taught parameters, never to a previously scaled speed.
+    if not hasattr(step,'_taught_timing'):
+        step._taught_timing=(step.speed,step.linear_time)
+    speed,duration=step._taught_timing
     if step.linear_time is None:
-        step.speed=min(step.speed,JOINT)
+        step.speed=min(speed*ARM_SCALE,JOINT)
         return
     if not np.isfinite(step.linear_time) or step.linear_time<0:
         raise ValueError('invalid duration')
@@ -106,27 +113,52 @@ def limit(step,station,profile):
     start=station.kinematics(step.points[0])[0]
     distance=np.linalg.norm(step.target[:3,3]-start[:3,3])
     cap=profile['transit_m_s']
-    if step.speed<=.005:
+    if speed<=.005:
         cap=min(cap,SLIDE)
-    if step.speed<=.002 or (step.speed<=.005 and distance<.03):
+    if speed<=.002 or (speed<=.005 and distance<.03):
         cap=min(cap,profile['contact_m_s'])
     peak=np.max(abs(np.diff(step.points,axis=0))/station.JOINT_RATES)
-    step.linear_time=max(step.linear_time,distance/cap,1.05*peak*(len(step.points)-1)/JOINT)
-    step.speed=min(step.speed,cap/1.7)
+    step.linear_time=max(duration/ARM_SCALE,distance/cap,1.05*peak*(len(step.points)-1)/JOINT)
+    step.speed=min(speed*ARM_SCALE,cap/1.7)
 
 
-def check_registration(stage,data,scene):
-    poses=scene['poses_base_mm_deg']
-    key=PARTS[STAGES.index(stage)]
-    if stage in ('carriage','stop'):
-        delta=np.asarray(data['pickup'])-poses[key][:2]
-        yaw=np.deg2rad(poses['guide_base'][2])
-        target=np.asarray(poses['guide_base'][:2])-92*np.array([np.cos(yaw),np.sin(yaw)])
-        if not np.linalg.norm(data['target']-target)<=1.5:
-            raise ValueError('fixture moved since verification')
-    else:
-        measured=np.asarray(data['observations'][stage])[:,0,:2]
-        original=np.asarray(scene['raw'][stage])[:,0,:2]
-        delta=np.median(measured-original,axis=0)
-    if not np.linalg.norm(delta)<=2:
-        raise ValueError(stage+' moved since verification')
+def check_survey_age(path,expected_hash,now):
+    """Use the recorded survey end. Copying or extracting files cannot refresh it."""
+    from datetime import datetime
+    raw=path.read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=expected_hash:
+        raise RuntimeError('survey metadata changed')
+    meta=json.loads(raw)
+    start=datetime.strptime(meta['start'],'%Y%m%d_%H%M%S_%f').timestamp()
+    duration=(meta['end_monotonic_ns']-meta['start_monotonic_ns'])*1e-9
+    if not (meta['status']=='complete' and meta['run']=='survey' and duration>0
+            and 0<=now-(start+duration)<3600):
+        raise RuntimeError('snapshot expired or invalid')
+
+
+def snapshot(root):
+    """Read only metadata after initial sync. Never reopen images or camera."""
+    import time
+    root=Path(root)
+    manifest=load(root/'sync.json')
+    scene=load(root/'scene.json')
+    layout=load(root/'layout.json')
+    fit=load(root/'localization.json')
+    obs=load(root/'observations.json')
+    accepted=load(root/'geometry/layout_acceptance.json')
+    if not (manifest['schema']=='twin_panda.sync.v2' and scene['schema']=='twin_panda.initial.v2'
+            and manifest['live'] is scene['live'] is obs['live'] is True
+            and manifest['camera_policy']==scene['camera_policy']=='initial_only'
+            and manifest['scene_digest']==digest(scene)==layout['scene_digest']
+            and manifest['layout_digest']==digest(layout)
+            and manifest['acceptance_digest']==digest(accepted) and accepted['passed'] is True
+            and scene['localization_digest']==digest(fit)
+            and scene['inputs_digest']==digest(obs['files'])
+            and scene['cross_calibrated'] is True and len(fit['views'])==9*len(PASSES)
+            and scene['fixture']==fit['fixture']
+            and set(scene['poses_base_mm_deg'])==set(PARTS)|{'guide_base','wipe_tool'}):
+        raise RuntimeError('incomplete, offline or modified initial snapshot')
+    check_survey_age(root/'camera/run.json',obs['files']['run.json'],time.time())
+    if (root/'robot').exists() or (root/'STOP').exists():
+        raise RuntimeError('snapshot already used or stopped')
+    return scene

@@ -66,29 +66,36 @@ def main():
     mode.add_argument('--static',action='store_true',help='stationary HOME capture only')
     mode.add_argument('--survey',action='store_true',help='moves empty arm, then plans and simulates')
     mode.add_argument('--execute',action='store_true',help='survey motion and supervised assembly')
+    p.add_argument('--from-sync',type=Path,help='use an unused live initial snapshot; no new survey')
     p.add_argument('--budget',type=int,default=1800)
     a=p.parse_args()
     if not 1<=a.budget<=3600:
         p.error('budget in seconds, 1..3600')
+    if a.from_sync and (a.static or a.test):
+        p.error('--from-sync is for --survey or --execute only')
     setup()
     if a.test:
         call(SYS,'test_pipeline.py','-v')
         return
-    root=ROOT/'runs'/datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-    print('Run directory',root,flush=True)
     if a.static:
+        root=ROOT/'runs'/datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         call(SYS,'vision.py',root)
         return
-    import fcntl
+    if a.from_sync:
+        from skills import snapshot
+        root=a.from_sync.resolve()
+        snapshot(root)
+        if any((root/n).exists() for n in ('deepseek.json','request.json','robot','STOP')):
+            raise RuntimeError('snapshot consumed or stopped')
+    else:
+        from sync_twin import sync
+        root=sync()
     import getpass
     if not ENV.get('DEEPSEEK_API_KEY'):
         ENV['DEEPSEEK_API_KEY']=getpass.getpass('DeepSeek API key: ')
     if not ENV['DEEPSEEK_API_KEY']:
         raise RuntimeError('missing key')
-    with (Path.home()/'.twingraph_panda_sliding_table.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        call(SYS,'vision.py',root,'--survey')
-    call(SIM,'planner.py',root,'build','generate','screen',secret=True)
+    call(SIM,'planner.py',root,'generate','screen',secret=True)
     ENV.pop('DEEPSEEK_API_KEY',None)
     try:
         call(SIM,'verify.py',root,'--budget',str(a.budget))

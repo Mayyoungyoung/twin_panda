@@ -26,9 +26,9 @@ class TestPipeline(unittest.TestCase):
             return SimpleNamespace(robot_mode='kIdle',q=s.HOME,dq=np.zeros(7),
                                    O_F_ext_hat_K=[0,0,0,*t])
         hand=SimpleNamespace(is_grasped=False)
-        rows=[state([0,0,1.79])]*START_SAMPLES
-        self.assertAlmostEqual(check_start(rows,hand),1.79)
-        for t in ([1.8,0,0],[1.3,1.3,0],[np.nan,0,0]):
+        rows=[state([0,0,2.79])]*START_SAMPLES
+        self.assertAlmostEqual(check_start(rows,hand),2.79)
+        for t in ([2.8,0,0],[2.,2.,0],[np.nan,0,0]):
             rows[17]=state(t)
             with self.assertRaises(RuntimeError):
                 check_start(rows,hand)
@@ -56,7 +56,7 @@ class TestPipeline(unittest.TestCase):
 
     def test_survey(self):
         plan=survey_path()
-        self.assertTrue(all(isinstance(m,s.Motion) and m.speed<=.022 for m in plan.steps))
+        self.assertTrue(all(isinstance(m,s.Motion) and m.speed<=.044 for m in plan.steps))
 
     def test_no_archived_handoff(self):
         with tempfile.TemporaryDirectory() as d:
@@ -72,21 +72,23 @@ class TestPipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 limit(v,s,{})
 
-    def test_spent_checkpoint(self):
-        from execute import checkpoint
-        with tempfile.TemporaryDirectory() as path:
-            root=Path(path)
-            (root/'resume_stop').mkdir()
-            with self.assertRaisesRegex(RuntimeError,'already consumed'):
-                checkpoint(root,{})
+    def test_survey_layout(self):
+        from vision import schedule,route
+        self.assertEqual(set(schedule()),set(route())-{'home'})
+        self.assertEqual(len(schedule()),27)
+        for area in ('parts','rail','handle'):
+            views=[v for v in schedule().values() if v['region']==area]
+            self.assertEqual(len(views),9)
+            self.assertEqual(sum(v['cross'] for v in views),3)
+            self.assertGreater(np.ptp([v['xyz'][2] for v in views]),.03)
 
     def test_old_paths_rejected(self):
         from execute import deny_old_vision
-        for name in ('/runtime/anchors/image.png','/home/user/sliding_table_runs/pair0.png',
+        for name in ('/dev/video0','runs/test/camera/parts/pair0.png','/runtime/anchors/image.png','/home/user/sliding_table_runs/pair0.png',
                      'sliding_table_stop_reference.npz','sliding_table_pin1.npz'):
             with self.assertRaises(RuntimeError):
                 deny_old_vision('open',(name,))
-        deny_old_vision('open',('runs/run/camera/parts/pair0.png',))
+        deny_old_vision('open',('runs/run/sync.json',))
 
     def test_stereo_median(self):
         from unittest.mock import patch
@@ -108,25 +110,80 @@ class TestPipeline(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     shared_shift(a,b)
 
-    def test_speed_and_release(self):
-        from registration import report,skill_poses
-        from near import empty_path
+    def test_camera_bias_fit(self):
+        from fusion import assemble_scene
+        from vision import schedule
         c=dict(carriage=[385.,192.],handle=[386.,-217.],pin1=[213.,318.],pin2=[212.,198.],
-               rail=[568.,19.],rail1=[536.,19.],rail2=[600.,19.],
-               stop=[401.,336.],stop1=[401.,304.],stop2=[401.,368.])
+               rail1=[536.,19.],rail2=[600.,19.],stop1=[401.,304.],stop2=[401.,368.],wipe=[244.,-134.])
+        for i,p in enumerate([[521.77,3.77],[521.77,34.23],[614.23,3.77],[614.23,34.23]]):
+            c['post'+str(i)]=p
+        keys={'parts':['carriage','pin1','pin2','stop1','stop2'],
+              'rail':['rail1','rail2','post0','post1','post2','post3'],'handle':['handle','wipe']}
+        rows={}
+        for name,v in schedule().items():
+            R=np.array([[0.,-1.],[1.,0.]]) if v['cross'] else np.eye(2)
+            xy={key:c[key]+R@[5.,-2.] for key in keys[v['region']]}
+            rows[name]=dict(**v,xy=xy,rotation=R,rectangle=dict(yaw_deg=-2.))
+        poses,fixture,report=assemble_scene(rows,True)
+        for value in report['bias_mm'].values():
+            np.testing.assert_allclose(value,[5,-2])
+        np.testing.assert_allclose(poses['guide_base'],[568,111,90])
+        np.testing.assert_allclose(poses['carriage'],[385,192,-2])
+        rows['r1_parts_cross']['xy'].pop('pin1')
+        assemble_scene(rows,True)
+        bad=rows['r1_parts_right']['xy'].pop('pin1')
+        with self.assertRaisesRegex(ValueError,'insufficient'):
+            assemble_scene(rows,True)
+        rows['r1_parts_right']['xy']['pin1']=bad
+        for v in rows.values():
+            if v['cycle']==3 and v['region']=='parts':
+                v['xy']['pin2']+=[1.,0.]
+        with self.assertRaisesRegex(ValueError,'drift'):
+            assemble_scene(rows,True)
+
+    def test_arm_only_scale(self):
+        profile=map_program(self.entry)['stop']
+        self.assertEqual(profile['transit_m_s'],.02)
+        self.assertEqual(profile['contact_m_s'],.0034)
+        self.assertEqual(profile['jaw_m_s'],.005)
+        self.assertEqual(profile['joint_fraction'],.044)
+
+    def test_limit_applied_once(self):
+        profile=map_program(self.entry)['stop']
+        q=np.array(s.HOME)
+        for duration in (None,20.):
+            m=s.Motion(np.stack([q,q]),s.kinematics(q)[0],.001,duration)
+            limit(m,s,profile)
+            first=(m.speed,m.linear_time)
+            limit(m,s,profile)
+            self.assertEqual((m.speed,m.linear_time),first)
+
+    def test_copy_does_not_renew_survey(self):
+        from datetime import datetime
+        import hashlib
+        from skills import check_survey_age
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'run.json'
+            start=datetime(2026,1,2,3,4,5)
+            path.write_text(json.dumps(dict(run='survey',status='complete',
+                start=start.strftime('%Y%m%d_%H%M%S_%f'),start_monotonic_ns=1,
+                end_monotonic_ns=300_000_000_001)))
+            sha=hashlib.sha256(path.read_bytes()).hexdigest()
+            end=start.timestamp()+300
+            check_survey_age(path,sha,end+3599)
+            for now in [end-1,end+3600]:
+                with self.assertRaisesRegex(RuntimeError,'expired'):
+                    check_survey_age(path,sha,now)
+            path.write_text('{}')
+            with self.assertRaisesRegex(RuntimeError,'changed'):
+                check_survey_age(path,sha,end)
+
+    def test_speed_and_release(self):
+        from frozen_skills import complete
         s.cv2.setNumThreads(1)
         lib=s.load_driver()
         for stage,profile in map_program(self.entry).items():
-            data=(dict(stage=stage,report=report(c),locator_fit={}) if stage in ('stop','carriage')
-                  else skill_poses(stage,c,np.zeros(2)))
-            if stage in ('stop','pin1'):
-                empty,n,hover=empty_path(data)
-                self.assertTrue(all(isinstance(m,s.Motion) for m in empty.steps))
-                self.assertEqual(len(empty.steps),2*n)
-                check_plan(empty,profile,lib)
-                for m in empty.steps:
-                    self.assertLess(m.seconds(m.points[0]),100)
-            plan=s.complete(data)
+            plan=complete(fixture_data()[stage])
             count,seconds=check_plan(plan,profile,lib)
             print(stage,count,seconds)
             for step in plan.steps:
@@ -135,13 +192,59 @@ class TestPipeline(unittest.TestCase):
                     if step.linear_time is not None:
                         origin=s.kinematics(step.points[0])[0]
                         distance=np.linalg.norm(origin[:3,3]-step.target[:3,3])
-                        self.assertLessEqual(distance,step.linear_time*.01+1e-8)
+                        self.assertLessEqual(distance,step.linear_time*.02+1e-8)
             if stage.startswith('pin'):
                 place,jaw,retreat,home=plan.steps[-4:]
                 self.assertAlmostEqual(place.target[2,3],.043)
                 self.assertEqual(jaw.action,'release')
                 self.assertGreater(retreat.target[2,3],place.target[2,3])
                 np.testing.assert_allclose(home.points[-1],s.HOME)
+
+
+    def test_without_camera(self):
+        from unittest.mock import patch
+        from frozen_skills import perform
+        from execute import block_camera
+        with tempfile.TemporaryDirectory() as out:
+            hand=SimpleNamespace(is_grasped=False,width=.06)
+            run=SimpleNamespace(q=np.array(s.HOME),root=Path(out),stage='',auto=True,
+                feedback=[],rec=SimpleNamespace(hand=SimpleNamespace(read_once=lambda:hand)))
+            run.current=lambda:(run.q,s.kinematics(run.q)[0])
+            events=[]
+            def play(plan):
+                for m in plan.steps:
+                    if isinstance(m,str):
+                        run.stage=m
+                    elif isinstance(m,s.Motion):
+                        np.testing.assert_allclose(m.points[0],run.q,atol=.005)
+                        run.q=m.points[-1]
+                    else:
+                        hand.is_grasped=m.action=='grasp'
+                        hand.width=hand.width+m.width if m.action=='release' else m.width
+                        if hand.is_grasped:
+                            hand.width=dict(stop=.02352,pin1=.01674,pin2=.01674).get(stage,m.width)
+                        if m.action=='release':
+                            events.append((stage,run.current()[1][2,3]))
+            def feedback(run,sensor,label,holding):
+                self.assertEqual(holding,hand.is_grasped)
+                return dict(step=0,width=hand.width,measured=run.current()[1],
+                            delta_mm=np.zeros(3),wrench=np.zeros(6))
+            run.play=play
+            with patch.object(s,'capture',block_camera),patch.object(s,'feedback',feedback),patch.object(s,'sleep',lambda _:None):
+                for stage,data in fixture_data().items():
+                    (run.root/stage).mkdir()
+                    perform(run,None,data)
+                    s.check_home(run)
+            self.assertEqual([x[0] for x in events],list(STAGES))
+            np.testing.assert_allclose([events[2][1],events[3][1]],[.043,.043],atol=1e-6)
+
+
+def fixture_data():
+    from registration import stage_data
+    return stage_data(dict(poses_base_mm_deg=dict(carriage=[385.,192.,-2.],
+        handle=[386.,-217.,0],pin_right=[213.,318.,0],pin_left=[212.,198.,0],
+        guide_base=[568.,111.,90.],end_stop=[401.,336.,0.]),
+        fixture=dict(center_mm=[568.,19.],residual_mm=[0.]*6)))
 
 
 if __name__=='__main__':
