@@ -72,11 +72,52 @@ class TestPipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 limit(v,s,{})
 
+    def test_old_paths_rejected(self):
+        from execute import deny_old_vision
+        for name in ('/runtime/anchors/image.png','/home/user/sliding_table_runs/pair0.png',
+                     'sliding_table_stop_reference.npz','sliding_table_pin1.npz'):
+            with self.assertRaises(RuntimeError):
+                deny_old_vision('open',(name,))
+        deny_old_vision('open',('runs/run/camera/parts/pair0.png',))
+
+    def test_stereo_median(self):
+        from unittest.mock import patch
+        from repeatability import shared_shift
+        with tempfile.TemporaryDirectory() as folder:
+            a,b=Path(folder)/'a',Path(folder)/'b'
+            for path in (a,b):
+                path.mkdir()
+                for name in ('T_ee_cam.txt','stereo_calib.npz'):
+                    (path/name).touch()
+            posts=(np.zeros((2,4,2)),None,np.ones((2,4),bool))
+            errors=np.zeros((3,2,2))
+            errors[1,:,0]=2.
+            def burst(path,*args):
+                return None,(errors if path==b else np.zeros_like(errors)),None
+            with patch('repeatability.features',return_value=posts),patch('repeatability.measure_burst',burst):
+                self.assertEqual(shared_shift(a,b)['max_pin_residual_px'],0.)
+                errors[2,:,0]=.86
+                with self.assertRaises(ValueError):
+                    shared_shift(a,b)
+
     def test_speed_and_release(self):
+        from registration import report,skill_poses
+        from near import empty_path
+        c=dict(carriage=[385.,192.],handle=[386.,-217.],pin1=[213.,318.],pin2=[212.,198.],
+               rail=[568.,19.],rail1=[536.,19.],rail2=[600.,19.],
+               stop=[401.,336.],stop1=[401.,304.],stop2=[401.,368.])
         s.cv2.setNumThreads(1)
         lib=s.load_driver()
         for stage,profile in map_program(self.entry).items():
-            data=s.localize(stage,s.ARCHIVE[stage],s.read(s.REF))
+            data=(dict(stage=stage,report=report(c),locator_fit={}) if stage in ('stop','carriage')
+                  else skill_poses(stage,c,np.zeros(2)))
+            if stage in ('stop','pin1'):
+                empty,n,hover=empty_path(data)
+                self.assertTrue(all(isinstance(m,s.Motion) for m in empty.steps))
+                self.assertEqual(len(empty.steps),2*n)
+                check_plan(empty,profile,lib)
+                for m in empty.steps:
+                    self.assertLess(m.seconds(m.points[0]),100)
             plan=s.complete(data)
             count,seconds=check_plan(plan,profile,lib)
             print(stage,count,seconds)

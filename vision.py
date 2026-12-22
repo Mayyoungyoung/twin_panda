@@ -2,7 +2,6 @@
 import sys
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
@@ -13,16 +12,9 @@ from sliding_table_session import save_json
 from sliding_table_survey import capture, CALIB, view_q
 from sliding_table_motion import JointPlan, kinematics
 
-anchors = ROOT/'runtime/anchors'
-if (anchors/'READY').is_file():
-    origin=vision.ROOT
-    for name in ('A','B','C','S','H'):
-        setattr(vision,name,anchors/getattr(vision,name).relative_to(origin))
-    vision.ROOT=station.ROOT=anchors
-    vision.ARCHIVE=station.ARCHIVE={k:anchors/v.relative_to(origin) for k,v in vision.ARCHIVE.items()}
-    station.OBSERVE=station.HERE/'read_wrench.so'
+station.OBSERVE=station.HERE/'read_wrench.so'
 
-VIEWS = ('parts', 'parts2', 'rail', 'rail2', 'handle', 'handle2')
+VIEWS = ('parts','parts2','parts90','rail','rail2','rail90','handle','handle2','handle90')
 START_TORQUE_LIMIT_NM = 1.8
 START_SAMPLES = 250
 
@@ -62,41 +54,44 @@ def capture_scene(dest, move):
                     capture(run, name)
         station.check_home(run)
         save_json(dest/'hand.json', dict(width=run.rec.hand.read_once().width))
-    subprocess.run([str(station.FFS), '-Bu', str(station.HERE/'sliding_table_depth.py'), str(dest)], check=True)
+    subprocess.run([str(station.FFS), '-Bu', str(ROOT/'burst_depth.py'), str(dest)], check=True)
 
 
-def register(dest, home, old=None):
-    # Previously saved views are allowed for simulation only.
-    base = old/'stop' if old else home
-    handle = old/'handle' if old else home
-    refs = vision.read(station.REF)
-    for d in (base, handle, home):
-        for f in ('T_ee_cam.txt', 'stereo_calib.npz'):
-            if (d/f).read_bytes() != (vision.ARCHIVE['stop']/f).read_bytes():
-                raise ValueError('calibration changed')
-    stop = vision.localize('stop', base, refs, dest)
-    c = stop['report']['centers_mm']
-    parts = {}
-    raw = {}
-    for tag, names in [('pin1', vision.PAIRS), ('pin2', vision.PAIRS),
-                       ('handle', ('handle','handle2'))]:
-        data = np.array([vision.observe((handle if tag=='handle' else base)/n, tag, dest) for n in names])
-        raw[tag] = data
-        diff = data - refs[tag][tag]
-        if np.max(abs(diff)) > 12 or np.linalg.norm(diff[0,0,:2]-diff[1,0,:2]) > 2.2:
-            raise ValueError(tag+' unreliable relative registration')
-        parts[tag] = c[tag] + diff[:,0,:2].mean(0)
-    raw['center'] = vision.observe(home/'center', 'carriage', dest)[0]
-    if old:
-        # HOME and parts have different biases. Only approximate this for offline trials.
-        carriage = c['carriage'] + raw['center'][:2] - refs['carriage']['carriage'][0][0][:2]
-    else:
-        result = vision.localize('carriage', home, refs)
-        carriage = result['pickup']
-        if np.linalg.norm(raw['center'][:2] - result['observations']['carriage'][0][0][:2]) > 7:
-            raise ValueError('carriage views disagree')
-        if np.linalg.norm(stop['target']-result['target']) > 2:
-            raise ValueError('rail views disagree')
+def register(dest, home):
+    from registration import check_burst
+    from sliding_table_vision import solve
+    # Estimate the wrist XY bias from independent 90-degree observations this run.
+    if home.resolve()!=(dest/'camera').resolve() or home.is_symlink():
+        raise ValueError('expected a fresh local survey')
+    rows,raw=[],{}
+    for name in ('center',*VIEWS):
+        check_burst(home/name)
+        tag=name.rstrip('029')
+        tags={'parts':('pin1','pin2','stop','carriage'),'rail':('rail',),
+              'handle':('handle',),'center':('carriage',)}[tag]
+        ee=np.array(vision.read(home/name/'state.json')[0]['O_T_EE'])
+        a=np.arctan2(ee[1,0],ee[0,0])
+        rot=np.array([[np.cos(a),-np.sin(a)],[np.sin(a),np.cos(a)]])
+        for key in tags:
+            xyz=vision.observe(home/name,key)
+            if name=='center':
+                raw['center']=xyz[0]
+            elif not name.endswith('90'):
+                raw.setdefault(key,[]).append(xyz)
+            for i,p in enumerate(xyz):
+                label=key+str(i+1) if len(xyz)==2 else key
+                rows.append(dict(tag=label,view=name,rotation=rot,xyz=p))
+    result=solve(rows)
+    c=result['centers_mm']
+    if (not np.isfinite(result['bias_mm']).all() or np.linalg.norm(result['bias_mm'])>12
+        or max(result['spread_mm'].values())>2.2
+        or np.linalg.norm(raw['center'][:2]-raw['carriage'][0][0,:2])>7):
+        raise ValueError('initial survey lacks cross-view agreement')
+    for tag in ('rail','stop'):
+        c[tag]=(c[tag+'1']+c[tag+'2'])/2
+    save_json(dest/'localization.json',result)
+    carriage=c['carriage']
+    parts=c
     def angle(key):
         x,y = np.subtract(c[key+'2'],c[key+'1'])
         return np.arctan2(y,x)
@@ -111,7 +106,7 @@ def register(dest, home, old=None):
     state = vision.read(home/'center/state.json')[0]
     hand = vision.read(home/'hand.json')
     save_json(dest/'scene.json', dict(poses_base_mm_deg=poses, q=state['q'], width=hand['width'],
-        live=old is None, raw=raw, home=str(home), supplementary=str(old) if old else None,
+        live=True, raw=raw, home=str(home),
         assumptions='CAD heights, upright parts and nominal carriage yaw. Holders concentric with pins.'))
     print(poses)
 
@@ -144,14 +139,11 @@ if __name__ == '__main__':
     import argparse
     p = argparse.ArgumentParser()
     p.add_argument('out',type=Path)
-    p.add_argument('--home',type=Path)
-    p.add_argument('--archive',type=Path)
     p.add_argument('--survey',action='store_true')
     args = p.parse_args()
     station.cv2.setNumThreads(1)
     args.out.mkdir(parents=True,exist_ok=False)
-    home = args.home or args.out/'camera'
-    if not args.home:
-        capture_scene(home, args.survey)
-    if args.archive or (home/'parts').exists():
-        register(args.out,home,args.archive)
+    home=args.out/'camera'
+    capture_scene(home,args.survey)
+    if args.survey:
+        register(args.out,home)

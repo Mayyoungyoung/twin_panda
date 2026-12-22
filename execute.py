@@ -3,6 +3,10 @@ import argparse
 import fcntl
 from pathlib import Path
 import time
+import sys
+import subprocess
+from registration import localize
+from near import empty_survey,bind_stop,review,pin_transfer
 import numpy as np
 from skills import (validated, map_program, upper_only, limit, load, check_registration,
                     STAGES, FREE, INSERT, JOINT)
@@ -42,15 +46,27 @@ def checkpoint(root,program):
     return history,load(src/'carriage/localization.json')
 
 
-def run_trial(root,program,resume=False):
+def deny_old_vision(event,args):
+    if event!='open' or not isinstance(args[0],(str,bytes)):
+        return
+    path=str(args[0])
+    if ('/anchors/' in path or '/sliding_table_runs/' in path or
+        any(name in path for name in ('sliding_table_stop_reference.npz','sliding_table_pin1.npz',
+                                      'sliding_table_full_refs.json'))):
+        raise RuntimeError('historical station data forbidden')
+
+
+def run_trial(root,program,resume=False,inspect=False):
     from sliding_table_skills import AssemblySkills
     scene=load(root/'scene.json')
     upper_only(s)
-    refs=s.read(s.REF)
+    sys.addaudithook(deny_old_vision)
     sensor, lib=s.read_sensor(),s.load_driver()
-    s.load_reference(s.ARCHIVE['stop'])
     progress,previous=checkpoint(root,program) if resume else ({},None)
-    ready()
+    for fn,src in [('T_ee_cam.txt','handeye_result/T_ee_cam.txt'),('stereo_calib.npz','output/stereo_calib.npz')]:
+        if (root/'camera'/fn).read_bytes()!=(s.CALIB/src).read_bytes():
+            raise RuntimeError('active calibration changed')
+    print('Idle peak torque N m',ready(),flush=True)
     if (root/'STOP').exists():
         raise RuntimeError('STOP present')
     folder=root/('resume_stop' if resume else 'robot')
@@ -89,10 +105,15 @@ def run_trial(root,program,resume=False):
             print('Start',stage,flush=True)
             profile=dict(transit_m_s=FREE,contact_m_s=INSERT)
             folder=run.root/stage
-            skills.observe(stage,folder,refs,lib)
+            skills.observe(stage,folder,None,lib)
+            if stage in ('carriage','pin2','handle'):
+                subprocess.run([str(s.FFS),'-Bu',str(Path(__file__).with_name('burst_depth.py')),
+                                str(folder)],check=True)
             if stage=='pin1':
                 s.inspect_stop(run,progress,folder)
-            data=skills.localize(stage,folder,refs)
+            data=localize(stage,root,folder,scene)
+            save_json(folder/'localization.json',data)
+            print('Measured pickup and target mm',data['pickup'],data['target'],flush=True)
             check_registration(stage,data,scene)
             if stage=='stop':
                 delta=np.subtract(data['disparity']['raw']['rail'][0],previous['observations']['rail'][0])
@@ -109,7 +130,15 @@ def run_trial(root,program,resume=False):
             checked=check_plan(s.complete(data),profile,lib)
             save_json(folder/'preflight.json',dict(steps=checked[0],seconds=checked[1],profile=profile))
             s.check_home(run)
-            progress[stage]=skills.execute(data)
+            if stage in ('stop','pin1'):
+                ref=empty_survey(run,folder,data,sensor,lib,profile,check_plan)
+                if inspect:
+                    review(root,folder)
+                s.check_home(run)
+                if stage=='stop':
+                    bind_stop(folder,ref)
+            progress[stage]=(pin_transfer(run,data,sensor,folder,ref) if stage=='pin1'
+                             else skills.execute(data))
             s.check_home(run)
             progress[stage]['last_command']=len(run.targets)
             save_json(run.root/'progress.json',progress)
@@ -123,6 +152,7 @@ def main():
     p.add_argument('out',type=Path)
     p.add_argument('--execute',action='store_true')
     p.add_argument('--resume-stop',action='store_true',help='after a stopped empty survey only')
+    p.add_argument('--review-near',action='store_true',help='pause empty at HOME for near image review')
     args=p.parse_args()
     root=args.out.resolve()
     chosen=root/'accepted.json' if (root/'accepted.json').exists() else root/'selected.json'
@@ -140,7 +170,7 @@ def main():
         with (Path.home()/'.twingraph_panda_sliding_table.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             s.cv2.setNumThreads(1)
-            run_trial(root,program,args.resume_stop)
+            run_trial(root,program,args.resume_stop,args.review_near)
 
 
 if __name__=='__main__':

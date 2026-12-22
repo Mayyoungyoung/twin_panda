@@ -28,7 +28,8 @@ def setup():
         source=Path.home()/src
         if not (runtime/name).exists():
             def skip(folder, names):
-                return [n for n in names if n=='__pycache__' or (Path(folder)/n).is_symlink()]
+                return [n for n in names if n in ('__pycache__','sliding_table_stop_reference.npz',
+                            'sliding_table_pin1.npz','sliding_table_full_refs.json') or (Path(folder)/n).is_symlink()]
             shutil.copytree(source,runtime/name,ignore=skip)
     # The old experiments folder links to many GB of training logs.
     # Copy modules and frozen inference artifacts only.
