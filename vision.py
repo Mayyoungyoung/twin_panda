@@ -13,6 +13,15 @@ from sliding_table_session import save_json
 from sliding_table_survey import capture, CALIB, view_q
 from sliding_table_motion import JointPlan, kinematics
 
+anchors = ROOT/'runtime/anchors'
+if (anchors/'READY').is_file():
+    origin=vision.ROOT
+    for name in ('A','B','C','S','H'):
+        setattr(vision,name,anchors/getattr(vision,name).relative_to(origin))
+    vision.ROOT=station.ROOT=anchors
+    vision.ARCHIVE=station.ARCHIVE={k:anchors/v.relative_to(origin) for k,v in vision.ARCHIVE.items()}
+    station.OBSERVE=station.HERE/'read_wrench.so'
+
 VIEWS = ('parts', 'parts2', 'rail', 'rail2', 'handle', 'handle2')
 
 
@@ -31,6 +40,8 @@ def survey_path():
 
 def capture_scene(dest, move):
     import shutil
+    if move:
+        ready()
     plan = survey_path() if move else None
     with station.session(station.HOST, 'survey', dest, video=False) as run:
         station.check_home(run)
@@ -96,11 +107,23 @@ def register(dest, home, old=None):
     if not np.isfinite(list(poses.values())).all():
         raise ValueError('nonfinite scene')
     state = vision.read(home/'center/state.json')[0]
-    hand = vision.read(home/'hand.json') if (home/'hand.json').exists() else vision.read(home.parent/'survey/state.json')
-    save_json(dest/'scene.json', dict(poses_base_mm_deg=poses, q=state['q'], width=hand.get('width',hand.get('w')),
+    hand = vision.read(home/'hand.json')
+    save_json(dest/'scene.json', dict(poses_base_mm_deg=poses, q=state['q'], width=hand['width'],
         live=old is None, raw=raw, home=str(home), supplementary=str(old) if old else None,
         assumptions='CAD heights, upright parts and nominal carriage yaw. Holders concentric with pins.'))
     print(poses)
+
+
+def ready():
+    from panda_py import libfranka
+    robot=libfranka.Robot(station.HOST)
+    state=robot.read_once()
+    hand=libfranka.Gripper(station.HOST).read_once()
+    if (not str(state.robot_mode).endswith('kIdle') or hand.is_grasped
+        or not np.max(np.abs(np.subtract(state.q,station.HOME)))<.003
+        or not np.max(np.abs(state.dq))<.04 or not np.linalg.norm(state.O_F_ext_hat_K[:3])<7
+        or not np.linalg.norm(state.O_F_ext_hat_K[3:])<1.5):
+        raise RuntimeError('expected empty idle HOME and quiet wrench')
 
 
 if __name__ == '__main__':

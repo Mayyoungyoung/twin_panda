@@ -6,19 +6,7 @@ import time
 import numpy as np
 from skills import (validated, map_program, upper_only, limit, load, check_registration,
                     STAGES, FREE, INSERT, JOINT)
-from vision import station as s, save_json
-
-
-def ready():
-    from panda_py import libfranka
-    robot=libfranka.Robot(s.HOST)
-    state=robot.read_once()
-    hand=libfranka.Gripper(s.HOST).read_once()
-    if (not str(state.robot_mode).endswith('kIdle') or hand.is_grasped
-        or not np.max(np.abs(np.subtract(state.q,s.HOME)))<.003
-        or not np.max(np.abs(state.dq))<.04 or not np.linalg.norm(state.O_F_ext_hat_K[:3])<7
-        or not np.linalg.norm(state.O_F_ext_hat_K[3:])<1.5):
-        raise RuntimeError('expected empty idle HOME and quiet wrench')
+from vision import station as s, save_json, ready
 
 
 def check_plan(plan, profile, lib):
@@ -105,7 +93,7 @@ def main():
     p.add_argument('--execute',action='store_true')
     args=p.parse_args()
     root=args.out.resolve()
-    chosen=root/'selected.json'
+    chosen=root/'accepted.json' if (root/'accepted.json').exists() else root/'selected.json'
     entry=validated(root,chosen)
     upper_only(s)
     program=map_program(entry)

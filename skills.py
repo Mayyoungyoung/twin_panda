@@ -103,11 +103,16 @@ def limit(step,station,profile):
     if not np.isfinite(step.linear_time) or step.linear_time<0:
         raise ValueError('invalid duration')
     # Driver uses normalized speed * 1.7 m/s. Preserve any longer IK time.
-    cap=profile['contact_m_s'] if step.speed<=.005 else profile['transit_m_s']
-    ratio=max(1.,1.7*step.speed/cap)
+    start=station.kinematics(step.points[0])[0]
+    distance=np.linalg.norm(step.target[:3,3]-start[:3,3])
+    cap=profile['transit_m_s']
+    if step.speed<=.005:
+        cap=min(cap,SLIDE)
+    if step.speed<=.002 or (step.speed<=.005 and distance<.03):
+        cap=min(cap,profile['contact_m_s'])
     peak=np.max(abs(np.diff(step.points,axis=0))/station.JOINT_RATES)
-    step.linear_time=max(step.linear_time*ratio,1.05*peak*(len(step.points)-1)/JOINT)
-    step.speed/=ratio
+    step.linear_time=max(step.linear_time,distance/cap,1.05*peak*(len(step.points)-1)/JOINT)
+    step.speed=min(step.speed,cap/1.7)
 
 
 def check_registration(stage,data,scene,home):

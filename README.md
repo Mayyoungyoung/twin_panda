@@ -1,0 +1,34 @@
+# TwinSift 滑台装配实验
+
+在 901 的 `~/twin_panda` 运行。默认入口必须明确选择模式。实机只适用于本工位的 Panda、当前手指和腕部 STYT 双目、对应示教基准与固定导轨。请确认空爪 HOME、部件复位、工位隔离、现场人员监护和急停就绪，遵守设备手册。FCI 激活本身无法确认这些条件。
+
+```bash
+ssh 901
+cd ~/twin_panda
+python3 experiment.py --test
+```
+
+| 命令 | 操作 |
+|---|---|
+| `python3 experiment.py --static` | 在 HOME 读取状态、拍照、计算深度，无运动命令 |
+| `python3 experiment.py --survey` | **空爪运动**，高位巡拍后仿真、修复、映射 |
+| `python3 experiment.py --execute` | **实机运动**，从新巡拍开始，双次仿真通过后自动衔接装配 |
+| `python3 report.py runs/实验目录` | 汇总各队列到 summary.csv，无运动 |
+
+首次运行可在终端隐藏输入 DeepSeek 密钥，也支持 DEEPSEEK_API_KEY。模型为 deepseek-flash。只发送部件 XY、角度和可选技能参数。未向 API 传输图像、关节数据和历史记录。
+
+## 实验路径
+
+1. `vision.py` 读取 FCI、拍摄七个视角。手眼标定、极线校正、Fast FoundationStereo、轮廓和相对基准共同定位。由 64 mm 双孔和 92 mm CAD 偏置恢复导轨中心。高度使用支撑面和 CAD，滑块方向沿用工位约定，销筒与销同心。擦拭件是场景占位，不执行清洁。混合历史图像只供离线调试。
+2. `planner.py` 用实测初态搭建 MuJoCo 2.3.7 场景并检查静置偏移。生成分部件的有界参数表，再由 DeepSeek 组合 8 个方案。拒绝越界索引、重复调用和无效计划。冻结的步骤风险 MLP 及耗时模型按通过概率与预计验证秒数之比排序。小概率只用于排序。
+3. `verify.py` 在完整控制器内保存可编辑调用前的检查点。失败时由技能依赖关系限定局部参数，按校准的后缀概率和预计耗时重新入队，每个谱系最多两轮。修复使用原 E3 有界枚举。默认核验预算 1800 秒，使用同一物理抽样复用前缀，独立抽样全程复验另计。无通过方案则结束。默认单队列，`--branch P07` 等可另建仿真队列。实验中也可用 `replay.py RUN ACTION` 并行计算另一抽样，`report.py RUN --select` 从已完成的两次通过记录中按原始 MLP 名次锁定方案。
+4. `skills.py` 核对场景、方案、两个仿真回执和抽样编号。固定顺序为滑块、挡板、右销、左销、手柄。旧技能要求这个顺序。真机复用示教姿态、抓宽、力和局部接触策略，每阶段重拍并检查漂移。映射方案的工序和速度，仿真抓取偏移、接触力、压入深度不直接下发。因此实物执行与仿真轨迹存在差异。
+5. `execute.py` 使用原有 panda_py、libfranka 轨迹驱动和夹持反馈。关节转运指令比例最多 2.2%，直线平移目标上限 10 mm/s，低速段最多 5 mm/s，插销配合段最多 1.7 mm/s，夹爪最多 5 mm/s。限速为轨迹参数，实际速度以记录为准。两销只到本工位基座系 EE Z=43 mm 的上孔松爪位，张开 6 mm 后上退 100 mm，再回 HOME。该 Z 值不是插入深度。保留夹持、接触、定位柱和销帽复核。
+
+出现异常立即按现场规程处理。程序不会自动清错、复跑或强制松爪。遇阻可能保持夹持。向本轮目录创建 STOP 文件可阻止后续动作，当前执行段无法靠该文件中断，现场急停始终由监护人员操作。不要重放旧目录的运动命令。
+
+## 记录与复现
+
+每轮 `runs/<时间>/` 独立保存 camera、scene.json、layout.json、deepseek.json、catalog.json、request.json、screen.json、stages.jsonl、trials、selected.json、mapping.json。仅到达对应阶段才生成文件。stages.jsonl 的 active 是正在检查的方案，remaining 是等待队列，repair 中包含修改、恢复位置和分数。branches 下独立记录并行队列。robot 下包含程序状态 run.json、commands.json、反馈、原始双目照片、progress.json 和轨迹。程序状态只表示命令流程，实物结果留给操作员。
+
+公开仓库只含框架。901 已部署的 runtime 含旧工位代码、硬件驱动、仿真资产、MLP 和私有配准基准。重新在原 901 环境克隆时可用 `python3 bundle.py` 从原目录构建 runtime。依赖系统 python3、原 twinsift_repair_20261103/venv、miniconda3/envs/ffs、Fast-FoundationStereo-master、calibration/code 以及驱动库。更换硬件、基准或相机需重新标定和验证。不要把 runtime、runs、密钥或实拍图片提交到公开仓库。
