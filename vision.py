@@ -117,12 +117,14 @@ def register(dest, home, old=None):
 def ready():
     from panda_py import libfranka
     robot=libfranka.Robot(station.HOST)
-    state=robot.read_once()
+    samples=[robot.read_once() for _ in range(250)]
+    state=samples[-1]
+    wrench=np.asarray([row.O_F_ext_hat_K for row in samples])
     hand=libfranka.Gripper(station.HOST).read_once()
-    if (not str(state.robot_mode).endswith('kIdle') or hand.is_grasped
+    if (any(not str(row.robot_mode).endswith('kIdle') for row in samples) or hand.is_grasped
         or not np.max(np.abs(np.subtract(state.q,station.HOME)))<.003
-        or not np.max(np.abs(state.dq))<.04 or not np.linalg.norm(state.O_F_ext_hat_K[:3])<7
-        or not np.linalg.norm(state.O_F_ext_hat_K[3:])<1.5):
+        or not np.max(np.abs(state.dq))<.04 or not np.max(np.linalg.norm(wrench[:,:3],axis=1))<7
+        or not np.max(np.linalg.norm(wrench[:,3:],axis=1))<1.5):
         raise RuntimeError('expected empty idle HOME and quiet wrench')
 
 

@@ -25,8 +25,35 @@ def setup():
     runtime.mkdir(exist_ok=True)
     for src,name in [('twingraph_sliding_table_20261123/code','twin'),
                      ('sliding_table_runs/20261222_1555_upper_resume/program','skills')]:
+        source=Path.home()/src
         if not (runtime/name).exists():
-            shutil.copytree(Path.home()/src,runtime/name,ignore=shutil.ignore_patterns('__pycache__'))
+            def skip(folder, names):
+                return [n for n in names if n=='__pycache__' or (Path(folder)/n).is_symlink()]
+            shutil.copytree(source,runtime/name,ignore=skip)
+    # The old experiments folder links to many GB of training logs.
+    # Copy modules and frozen inference artifacts only.
+    dest=runtime/'twin/experiments'
+    orig=Path.home()/'twingraph_sliding_table_20261123/code/experiments'
+    for source in orig.iterdir():
+        if not source.is_symlink() or not source.is_dir():
+            continue
+        target=dest/source.name
+        if target.exists() and not target.is_symlink():
+            continue
+        temp=dest/(source.name+'.staging')
+        temp.mkdir(exist_ok=True)
+        for path in source.glob('*.py'):
+            shutil.copy2(path,temp)
+        if source.name.startswith('paper_'):
+            for pattern in ('E0/training/hazard_freeze.json','E0/training/duration.json',
+                            'E0/training/models/local_survival_*.pt','E3/scorer/freeze.json'):
+                for path in source.glob(pattern):
+                    out=temp/path.relative_to(source)
+                    out.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copy2(path,out)
+        if target.is_symlink():
+            target.unlink()
+        temp.rename(target)
     if not SIM.exists():
         raise FileNotFoundError(SIM)
 

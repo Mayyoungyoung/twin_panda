@@ -29,6 +29,10 @@ python3 experiment.py --test
 
 ## 记录与复现
 
+本轮发生过滑块松爪回位后、挡板空爪巡拍时视觉拒绝。只读检查使用 `python3 diagnose.py runs/live01 --idle`，检查点预览使用 `python3 execute.py runs/live01 --resume-stop`。原始双目观测、标定和静止力矩均需复核。若工位或负载已变化，旧方案失效。只有维持原工位、滑块状态已人工确认、现场排查完成、满足启动条件且仍在本轮一小时有效期内，才可在检查点预览命令后追加 `--execute`，这会驱动机械臂从挡板重新巡拍。不要在滑块仍在导轨上时启动全新装配。若需更换标定应先复位并重新建模。
+
+在 901 可用 `MUJOCO_GL=egl ~/twinsift_repair_20261103/venv/bin/python preview.py runs/实验目录` 导出独立场景。初态保存在 scene.xml 的 recorded_start 关键帧，预览目录只允许新建。
+
 每轮 `runs/<时间>/` 独立保存 camera、scene.json、layout.json、deepseek.json、catalog.json、request.json、screen.json、stages.jsonl、trials、selected.json、mapping.json。仅到达对应阶段才生成文件。stages.jsonl 的 active 是正在检查的方案，remaining 是等待队列，repair 中包含修改、恢复位置和分数。branches 下独立记录并行队列。robot 下包含程序状态 run.json、commands.json、反馈、原始双目照片、progress.json 和轨迹。程序状态只表示命令流程，实物结果留给操作员。
 
 公开仓库只含框架。901 已部署的 runtime 含旧工位代码、硬件驱动、仿真资产、MLP 和私有配准基准。重新在原 901 环境克隆时可用 `python3 bundle.py` 从原目录构建 runtime。依赖系统 python3、原 twinsift_repair_20261103/venv、miniconda3/envs/ffs、Fast-FoundationStereo-master、calibration/code 以及驱动库。更换硬件、基准或相机需重新标定和验证。不要把 runtime、runs、密钥或实拍图片提交到公开仓库。

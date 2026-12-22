@@ -16,21 +16,50 @@ def check_plan(plan, profile, lib):
     return s.verify(plan,lib)
 
 
-def run_trial(root,program):
+def checkpoint(root,program):
+    src=root/'robot'
+    meta=load(src/'run.json')
+    history=load(src/'progress.json')
+    commands=load(src/'commands.json')
+    feedback=load(src/'feedback.json')[-1]
+    last=history['carriage']['last_command']
+    survey=commands[last:]
+    if (meta.get('status')!='interrupted' or not meta.get('reason','').startswith('ValueError ')
+        or list(history)!=['carriage'] or history['carriage']['mode']!='release'
+        or (src/'stop/localization.json').exists()
+        or load(src/'carriage/preflight.json')['profile']!=program['carriage']
+        or feedback['step']!=last or feedback['held'] is not False
+        or not np.allclose(commands[last-1]['q_final'],s.HOME,atol=1e-6)
+        or len(survey)!=len(s.views('stop'))+1
+        or any(c['stage']!='survey stop' or c['action']!='joint' or 'measured' not in c for c in survey)
+        or not np.allclose(survey[-1]['q_final'],s.HOME,atol=1e-6)
+        or not np.allclose(np.array(survey[-1]['measured'])[:3,3],
+                           np.array(survey[-1]['target'])[:3,3],atol=.002)):
+        raise RuntimeError('not a completed empty survey after carriage release')
+    for filename in ('T_ee_cam.txt','stereo_calib.npz'):
+        if (src/'carriage'/filename).read_bytes()!=(root/'camera'/filename).read_bytes():
+            raise RuntimeError('calibration changed')
+    return history,load(src/'carriage/localization.json')
+
+
+def run_trial(root,program,resume=False):
     from sliding_table_skills import AssemblySkills
     scene=load(root/'scene.json')
     upper_only(s)
     refs=s.read(s.REF)
     sensor, lib=s.read_sensor(),s.load_driver()
     s.load_reference(s.ARCHIVE['stop'])
+    progress,previous=checkpoint(root,program) if resume else ({},None)
     ready()
     if (root/'STOP').exists():
         raise RuntimeError('STOP present')
-    with s.session(s.HOST,'TwinSift',root/'robot',video=False) as run:
+    folder=root/('resume_stop' if resume else 'robot')
+    with s.session(s.HOST,'TwinSift',folder,video=False) as run:
         run.feedback=[]
         run.auto=True
         skills=AssemblySkills(s,run,sensor)
-        progress={}
+        if resume:
+            save_json(run.root/'resume.json',dict(from_stage='carriage',source='robot'))
         original=run.play
 
         def guarded(plan):
@@ -54,6 +83,8 @@ def run_trial(root,program):
                     raise RuntimeError('release unconfirmed')
         run.play=guarded
         for index,stage in enumerate(STAGES):
+            if resume and stage=='carriage':
+                continue
             s.check_home(run)
             print('Start',stage,flush=True)
             profile=dict(transit_m_s=FREE,contact_m_s=INSERT)
@@ -91,12 +122,16 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('out',type=Path)
     p.add_argument('--execute',action='store_true')
+    p.add_argument('--resume-stop',action='store_true',help='after a stopped empty survey only')
     args=p.parse_args()
     root=args.out.resolve()
     chosen=root/'accepted.json' if (root/'accepted.json').exists() else root/'selected.json'
     entry=validated(root,chosen)
     upper_only(s)
     program=map_program(entry)
+    if args.resume_stop:
+        checkpoint(root,program)
+        print('Valid post-carriage checkpoint. Start with a new stop survey.')
     print('Verified',entry['proposal']['name'],list(program))
     save_json(root/'mapping.json',program)
     if args.execute:
@@ -105,7 +140,7 @@ def main():
         with (Path.home()/'.twingraph_panda_sliding_table.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             s.cv2.setNumThreads(1)
-            run_trial(root,program)
+            run_trial(root,program,args.resume_stop)
 
 
 if __name__=='__main__':

@@ -12,6 +12,14 @@ def summarize(root, select=False):
     ranks=load(root/'screen.json')['ranked']
     rows=[]
     accepted=[]
+    first_pass=[]
+    generated=[]
+    for event in map(json.loads,(root/'stages.jsonl').read_text().splitlines()):
+        if event['event']=='deepseek':
+            generated=event['remaining']
+    for item in load(root/'screen.json')['rows']:
+        if 'reject' in item:
+            rows.append(['all','rejected',item['name'],'','',item['reject']])
     for branch in [root,*sorted((root/'branches').glob('*'))]:
         events=branch/'stages.jsonl'
         if not events.exists():
@@ -38,6 +46,7 @@ def summarize(root, select=False):
             if receipt['verification']['accepted'] is not True:
                 continue
             name=event['active']
+            first_pass.append(name)
             entry=load(action/'entry.json')
             replays=[action/'independent/action_0001']
             if index<len(actions):
@@ -68,14 +77,26 @@ def summarize(root, select=False):
             validated(root,pending)
             pending.replace(dest)
         print('Selection locked:',load(dest)['name'])
+    order=lambda name:ranks.index(name.split('-')[0])
+    rows[0:0]=[['all',label,'',', '.join(names),'',''] for label,names in [
+        ('DeepSeek',generated),('MLP',ranks),('MuJoCo',sorted(set(first_pass),key=order)),
+        ('复验通过',[name for _,name,_ in sorted(accepted,key=lambda a:a[0])])]]
     if (root/'accepted.json').exists():
         rows.append(['all','selected',load(root/'accepted.json')['name'],load(root/'accepted.json')['name'],'',''])
-    if (root/'robot/progress.json').exists():
-        for stage in load(root/'robot/progress.json'):
-            rows.append(['robot','returned',stage,'','',''])
+    for key in ('robot','resume_stop'):
+        folder=root/key
+        if (folder/'progress.json').exists():
+            for stage in load(folder/'progress.json'):
+                if key=='resume_stop' and stage=='carriage':
+                    continue
+                rows.append([key,'returned',stage,'','',''])
+        if (folder/'run.json').exists():
+            meta=load(folder/'run.json')
+            cmds=load(folder/'commands.json') if (folder/'commands.json').exists() else []
+            rows.append([key,meta['status'],cmds[-1]['stage'] if cmds else '','','',meta.get('reason','')])
     with (root/'summary.csv').open('w',encoding='utf-8-sig',newline='') as f:
         writer=csv.writer(f)
-        writer.writerow(['队列','事件','方案或工序','剩余方案','恢复调用编号','仿真失败原因'])
+        writer.writerow(['队列','事件','方案或工序','剩余方案','恢复调用编号','原因'])
         writer.writerows(rows)
     print('Accepted pairs:',[name for _,name,_ in accepted])
 
