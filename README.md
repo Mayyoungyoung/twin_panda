@@ -6,6 +6,8 @@
 
 腕部双目重新标定请看[完整双目、手眼联合标定与 CAD 测孔](JOINT_CALIBRATION.md)。棋盘打印与销尖检查见[手眼与销尖标定说明](CALIBRATION.md)及 [A4 矢量棋盘格](TwinPanda-A4-18mm.pdf)。标定独立于每轮装配，不会自动替换正在使用的参数。
 
+[Kinect 外参与右销高位复核](KINECT_ALIGNMENT.md)记录固定视角下的候选外参、实测分歧和离线复算方法。诊断结果未接入运动控制。
+
 ## 单独同步数字孪生
 
 ```bash
