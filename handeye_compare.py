@@ -114,8 +114,9 @@ def rectification_error(c,P,ids):
                 abs_p95_px=float(np.percentile(abs(dy),95)))
 
 
-def refit_stereo(c,obj,P):
-    train=list(range(1,13))+list(range(19,31))
+def refit_stereo(c,obj,P,train=None):
+    if train is None:
+        train=list(range(1,13))+list(range(19,31))
     fit=cv2.stereoCalibrate([obj.astype('f') for i in train],
                             [P[i,0].astype('f') for i in train],
                             [P[i,1].astype('f') for i in train],

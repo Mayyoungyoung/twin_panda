@@ -31,6 +31,18 @@ OFFSET_SETTINGS=[
     (0,0,14,428,.025,-.02),(0,0,-14,466,-.038,-.01)]
 
 
+# Additional tilts and off-centre views to constrain lens distortion.
+WIDE_SETTINGS=[
+    (11,6,2,430,.035,.069),(13,-10,16,470,-.049,.065),
+    (-6,12,-2,455,-.087,.105),(-15,1,2,415,-.072,.03),
+    (4,11,1,455,-.075,-.083),(-12,7,-5,470,-.04,-.1),
+    (7,-10,-2,455,.045,-.099),(-1,-15,-3,415,.033,.013),
+    (13,-1,5,430,-.045,.058),(-15,-5,-3,455,-.057,-.067),
+    (-9,-12,5,405,.009,-.058),(0,12,-5,415,-.010,.071),
+    (10,12,-7,470,-.018,.094),(11,5,-5,415,-.067,-.05),
+    (-6,-10,10,455,.041,-.076),(-14,7,4,430,.016,.055)]
+
+
 def target(rx,ry,rz,z,dx=0.,dy=0.):
     R=Rotation.from_euler('xyz',[rx,ry,rz],degrees=True).as_matrix()
     return tf(R@np.diag([1.,-1.,-1.]),CENTER+R@np.array([.025,0,z*.001])+[dx,dy,0])
@@ -96,8 +108,10 @@ def shot(run,name):
     return observe(run.root/name)
 
 
-def run_calibration(root,mode,scale,offset=False):
-    settings=OFFSET_SETTINGS if offset else SETTINGS
+def run_calibration(root,mode,scale,offset=False,wide=False):
+    if offset and wide:
+        raise ValueError('choose one view profile')
+    settings=WIDE_SETTINGS if wide else OFFSET_SETTINGS if offset else SETTINGS
     outer=grid(*scale,outer=True)
     obj=grid(*scale)
     X=np.loadtxt(CALIB/'handeye_result/T_ee_cam.txt')
@@ -118,12 +132,15 @@ def run_calibration(root,mode,scale,offset=False):
             shutil.copy2(CALIB/fn,root)
         (root/'gauges.json').write_text(json.dumps(scale))
         (root/'settings.json').write_text(json.dumps(settings))
+        profile='wide' if wide else 'offset' if offset else 'center'
+        (root/'profile.json').write_text(json.dumps(profile))
         e,uv=shot(run,'start')
         B=e@X@local_board(c,obj,uv)
         print('Estimated board center in base mm',1000*B[:3,3])
         check_board(B)
         if plan is None:
-            coverage(path(settings),B,c,X,outer)
+            for group in (SETTINGS,OFFSET_SETTINGS,WIDE_SETTINGS):
+                coverage(path(group),B,c,X,outer)
             return
         coverage(plan,B,c,X,outer)
         ready_guard=lambda: ((root/'STOP').exists() or (root.parent/'STOP').exists()
@@ -147,10 +164,12 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=['preview','check','capture'],nargs='?',default='preview')
     parser.add_argument('root',type=Path,nargs='?')
-    parser.add_argument('--offset',action='store_true',help='independent high translations and rotations')
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument('--offset',action='store_true',help='independent high translations and rotations')
+    group.add_argument('--wide',action='store_true',help='wider coverage for full calibration')
     parser.add_argument('--gauges',type=float,nargs=2,metavar=('HORIZONTAL_MM','VERTICAL_MM'))
     opt=parser.parse_args()
     if opt.mode!='preview' and not opt.gauges:
         parser.error('measure the two 100 mm gauges first')
     cv2.setNumThreads(1)
-    run_calibration(opt.root,opt.mode,opt.gauges or [100.,100.],opt.offset)
+    run_calibration(opt.root,opt.mode,opt.gauges or [100.,100.],opt.offset,opt.wide)

@@ -12,7 +12,7 @@ def project(cam,p):
     return cv2.projectPoints(np.ascontiguousarray(p,dtype=float).reshape(-1,3),*cam)[0][:,0]
 
 
-def rim(image,center,scale,eye):
+def rim(image,center,scale,eye,*,edge_points=False):
     # Matched outward gradients along all four sides. Use the rim, not the
     # shadow at the bottom of the hole. Work in the original raw sensor image.
     x,y=np.rint(center).astype(int)
@@ -43,6 +43,7 @@ def rim(image,center,scale,eye):
     # At this oblique angle the inner wall shades the far side, especially
     # in the right sensor. Use the near lip in each eye and the CAD half-span.
     edges=[]
+    points=[]
     for normal in [[1,.06],[-1,-.06],[-.06,1],[.06,-1]]:
         n=np.asarray(normal)
         t=np.array([-n[1],n[0]])
@@ -50,6 +51,7 @@ def rim(image,center,scale,eye):
         origin=p+np.outer(offsets,t)
         if eye==1 and n[0]==-1:
             edges.append(None)
+            points.append(None)
             continue
         search=np.arange(-int(r*.5),int(r*.5)+1)
         pts=origin[:,None,:]+np.outer(search+r,n)[None,:,:]
@@ -64,16 +66,20 @@ def rim(image,center,scale,eye):
         a0,b0,c0=grad[ii,k-1],grad[ii,k],grad[ii,k+1]
         refined=search[k+1]+.5*(c0-a0)/np.maximum(2*b0-c0-a0,1.e-5)
         edges.append(r+np.median(refined))
+        if edge_points:
+            points.append(np.median(origin[ii]+np.outer(r+refined,n),axis=0)+[u,v])
     right,left,bottom,top=edges
     size=np.array(([left+right] if eye==0 else [])+[top+bottom])/scale
     if not np.all((size>6.4)&(size<9.1)):
         raise ValueError(f'inconsistent aperture width {size}')
+    if edge_points:
+        return [points[1-eye],points[2],points[3]]
     du=right-r if eye else r-left
     uv=p+[u,v]+np.linalg.solve([[1,.06],[-.06,1]],[du,(bottom-top)/2])
     return uv,best[0],size
 
 
-def observe(pair,cams,ee,index):
+def observe(pair,cams,ee,index,*,edge_points=False):
     if pair is None or pair.shape!=(720,2560,3):
         raise ValueError('missing raw stereo')
     prior=np.array([536.+64*index,15.,1.])
@@ -83,7 +89,9 @@ def observe(pair,cams,ee,index):
     hits=[]
     for eye,(im,cam) in enumerate(zip(np.hsplit(pair,2),cams)):
         uv=project(cam,[seed,seed+[1.,0,0]])
-        hits.append(rim(im,uv[0],np.linalg.norm(uv[1]-uv[0]),eye))
+        hits.append(rim(im,uv[0],np.linalg.norm(uv[1]-uv[0]),eye,edge_points=edge_points))
+    if edge_points:
+        return np.array(hits)
     def err(p):
         return np.concatenate([project(cam,[p])[0]-hit[0] for cam,hit in zip(cams,hits)])
     sol=least_squares(err,seed)
