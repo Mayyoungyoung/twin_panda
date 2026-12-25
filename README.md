@@ -1,5 +1,7 @@
 # TwinSift 滑台装配与开局同步
 
+901 当前使用 `styt_20261225` 双目与手眼联合标定。参见[实测对比、参数范围与 Fast FoundationStereo 配置](PLATE_COMPARISON.md)。近距深度波动增大，实际对孔精度尚待独立验证。
+
 在 901 的 `~/twin_panda` 运行。适用于当前 Panda、腕部 STYT 双目、手指、固定导轨、木板和本工位标定。每轮复位所有零件，确认空爪处于实验 HOME、作业区隔离且有安全员监护并能急停。FCI 激活不代表工位已准备好。
 
 腕部双目重新标定请看[完整双目、手眼联合标定与 CAD 测孔](JOINT_CALIBRATION.md)。棋盘打印与销尖检查见[手眼与销尖标定说明](CALIBRATION.md)及 [A4 矢量棋盘格](TwinPanda-A4-18mm.pdf)。标定独立于每轮装配，不会自动替换正在使用的参数。

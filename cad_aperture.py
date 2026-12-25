@@ -10,6 +10,7 @@ from scipy.optimize import least_squares
 
 from relative_fit import burst, cameras, load, observe, project, setup
 from relative_check import VIEWS
+from station_calibration import FILES, hashes
 
 # 03_end_stop.stl (mm), top of plate z=36, square rims x=+/-4,
 # y=-36..-28 and +28..+36. Local +Y of part is approximately +X of base.
@@ -107,18 +108,29 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def compare(root, candidate):
+def compare(root, candidate, original=None):
     folder = root/'holes'
     report = load(candidate/'joint_report.json')
     file = candidate/'joint_stereo.npz'
-    if (report['stereo_sha256'] != digest(file)
-            or any(report['source_sha256'][k] != digest(folder/k)
-                   for k in ('T_ee_cam.txt', 'stereo_calib.npz'))):
-        raise ValueError('different calibration files')
-    new = cameras(dict(np.load(file)), np.array(report['ee_T_left_m']))
+    if report['stereo_sha256'] != digest(file):
+        raise ValueError('different candidate file')
+    hand = np.array(report['ee_T_left_m'])
+    new = cameras(dict(np.load(file)), hand)
+    if hashes(folder, flat=True) == report['source_sha256']:
+        old = setup(folder)
+    else:
+        # Surveys after activation contain the new pair. Compare against the
+        # original calibration only, never fetch any older survey frames.
+        original = original or Path.home()/'calibration/code'
+        if (digest(folder/'stereo_calib.npz') != report['stereo_sha256']
+                or not np.array_equal(np.loadtxt(folder/'T_ee_cam.txt'), hand)
+                or hashes(original) != report['source_sha256']):
+            raise ValueError('different calibration files')
+        old = cameras(dict(np.load(original/FILES['stereo_calib.npz'])),
+                      np.loadtxt(original/FILES['T_ee_cam.txt']))
     results = dict(observations_only=True, absolute_accuracy_verified=False,
                    calibration_sessions=report['sessions'], survey=root.name)
-    for label, cams in [('original', setup(folder)), ('joint', new)]:
+    for label, cams in [('original', old), ('joint', new)]:
         try:
             results[label] = measure(folder, cams)
         except ValueError as ex:
@@ -131,8 +143,9 @@ if __name__ == '__main__':
     parser.add_argument('survey', type=Path)
     parser.add_argument('candidate', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--original', type=Path, help='original calibration root for new surveys')
     args = parser.parse_args()
-    data = compare(args.survey, args.candidate)
+    data = compare(args.survey, args.candidate, args.original)
     with args.output.open('x', encoding='utf8') as f:
         json.dump(data, f, indent=2, allow_nan=False)
     for label in ('original', 'joint'):

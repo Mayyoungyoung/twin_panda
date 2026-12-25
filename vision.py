@@ -12,9 +12,13 @@ sys.path.insert(0,str(ROOT/'runtime/skills'))
 import sliding_table_full as station
 import sliding_table_full_vision as vision
 from sliding_table_session import save_json
-from sliding_table_survey import capture, CALIB, CENTER
+import sliding_table_survey
+from sliding_table_survey import capture, CENTER
+from station_calibration import active
 from sliding_table_motion import JointPlan, kinematics, straight_line
 
+CALIB=active()
+sliding_table_survey.CALIB=station.CALIB=CALIB
 station.OBSERVE=station.HERE/'read_wrench.so'
 START_TORQUE_LIMIT_NM=2.8
 START_SAMPLES=250
