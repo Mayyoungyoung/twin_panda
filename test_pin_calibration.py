@@ -13,7 +13,7 @@ class PinTests(unittest.TestCase):
         self.assertEqual(len(plan.steps),12)
         self.assertEqual(len(names),12)
         for name,step in zip(names,plan.steps):
-            self.assertLessEqual(step.speed,.044)
+            self.assertLessEqual(step.speed,.022)
             if name=='home':
                 np.testing.assert_allclose(step.points[-1],s.HOME)
 
@@ -35,7 +35,10 @@ class PinTests(unittest.TestCase):
             self.assertEqual([m.action for m in plan.steps if isinstance(m,s.Jaw)],['open','grasp'])
             self.assertEqual(plan.steps[-2].action,'grasp')
             self.assertAlmostEqual(plan.steps[-1].target[2,3]-plan.steps[-3].target[2,3],.1)
-            self.assertLess(preflight(plan)['peak_mm_s'],61)
+            self.assertLessEqual(plan.steps[0].speed,.011)
+            self.assertLessEqual(plan.steps[-1].speed,.002)
+            self.assertLessEqual(plan.steps[-2].speed,.0025)
+            self.assertLess(preflight(plan)['peak_mm_s'],31)
 
     def test_correspondence(self):
         c=dict(np.load(CALIB/'output/stereo_calib.npz'))

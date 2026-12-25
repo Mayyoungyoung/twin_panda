@@ -41,7 +41,7 @@ def pickup(pin,xy):
     plan=JointPlan(s.HOME)
     s.overhead(plan,pick,100,s.SEEDS[pin][0])
     m=plan.steps[0]
-    m.speed=.022
+    m.speed=.011
     velocity=(m.points[-1]-m.points[0])/m.seconds(m.points[0])
     peak=0.
     for q in np.linspace(*m.points,201):
@@ -49,12 +49,12 @@ def pickup(pin,xy):
         if not (T[2,3]>pick[2,3]+.095 and np.all(np.isfinite(J))):
             raise ValueError('approach not above pickup clearance')
         peak=max(peak,np.linalg.norm(J[:3]@velocity))
-    m.speed*=min(1.,.06/max(peak,1e-9))
-    plan.steps.append(s.Jaw('open',.046,.005))
-    plan.line(s.above(pick,20),.006)
-    plan.line(pick,.002)
-    plan.steps.append(s.Jaw('grasp',.018,.005,9.))
-    plan.line(s.above(pick,100),.004)
+    m.speed*=min(1.,.03/max(peak,1e-9))
+    plan.steps.append(s.Jaw('open',.046,.0025))
+    plan.line(s.above(pick,20),.003)
+    plan.line(pick,.001)
+    plan.steps.append(s.Jaw('grasp',.018,.0025,9.))
+    plan.line(s.above(pick,100),.002)
     return plan
 
 
@@ -79,7 +79,7 @@ def preflight(plan):
             raise ValueError('joint profile outside calibration envelope')
         xyz=np.array([kinematics(p)[0][:3,3] for p in path[::10]])
         speed=np.max(np.linalg.norm(np.diff(xyz,axis=0),axis=1))*1e5
-        if not (speed<61 and np.isfinite(xyz).all() and xyz[:,2].min()>.064):
+        if not (speed<31 and np.isfinite(xyz).all() and xyz[:,2].min()>.064):
             raise ValueError('pickup path bounds')
         if step.linear_time is not None and np.max(abs(xyz[:,:2]-step.target[:2,3]))>.00025:
             raise ValueError('unexpected lateral motion')
@@ -96,6 +96,22 @@ def specs():
 def check_stop(root):
     if any((d/'STOP').exists() for d in (root,root.parent,root/'camera',root/'held')):
         raise RuntimeError('stop requested')
+
+
+def stationary_capture(run,name,held):
+    # Retry only a camera warm-up timeout, never an arm or gripper command.
+    try:
+        capture(run,name)
+    except RuntimeError as exc:
+        folder=run.root/name
+        if str(exc)!='腕部相机无画面' or not folder.is_dir() or any(folder.iterdir()):
+            raise
+        check_stop(run.root.parent)
+        if bool(run.rec.hand.read_once().is_grasped)!=held:
+            raise RuntimeError('grip changed during camera timeout')
+        folder.rename(run.root/(name+'_empty'))
+        time.sleep(.8)
+        capture(run,name)
 
 
 def survey(root):
@@ -126,7 +142,7 @@ def survey(root):
                 s.check_home(run)
             else:
                 time.sleep(.7)
-                capture(run,name)
+                stationary_capture(run,name,False)
     subprocess.run([str(s.FFS),'-Bu',str(ROOT/'burst_depth.py'),str(cam)],check=True)
     locate(root)
 
@@ -230,7 +246,7 @@ def lift(root,pin):
             time.sleep(.7)
             check_stop(root)
             before=feedback(run,sensor,pin,True,baseline)
-            capture(run,f'burst{k}')
+            stationary_capture(run,f'burst{k}',True)
             check_burst(run.root/f'burst{k}')
             after=feedback(run,sensor,pin,True,baseline)
             if not np.allclose(before['measured'],after['measured'],atol=.0003,rtol=0):

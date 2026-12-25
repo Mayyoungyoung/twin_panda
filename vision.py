@@ -79,7 +79,7 @@ def survey_path(*,parts_only=False):
         if parts_only and name!='home' and views[name]['region']!='parts':
             continue
         plan.joint(station.HOME if name=='home' else configuration(views[name]),
-                   .044 if parts_only else SURVEY_JOINT)
+                   .022 if parts_only else SURVEY_JOINT)
         m=plan.steps[-1]
         seconds=max(.4,m.seconds(m.points[0]))
         velocity=(m.points[-1]-m.points[0])/seconds
@@ -94,7 +94,7 @@ def survey_path(*,parts_only=False):
                 raise ValueError(f'{name} outside high corridor {xyz}')
         if not np.isfinite(peak) or np.max(abs(velocity))*1.875/.4>1.7:
             raise ValueError('survey ramp outside envelope')
-        cap=.08 if parts_only else .16
+        cap=.04 if parts_only else .16
         if peak>cap:
             m.speed*=cap/peak
     print('Joint fractions',min(m.speed for m in plan.steps),max(m.speed for m in plan.steps))
