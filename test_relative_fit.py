@@ -5,6 +5,20 @@ from relative_fit import rim
 
 
 class RelativeTests(unittest.TestCase):
+    def test_reject_partial_or_disagreeing_measurements(self):
+        from hover_report import consistency_gate
+        def trial(x):
+            return dict(estimate=dict(hole_minus_tip_xy_mm=[x,0],scatter_mm=.02,
+                                       slope_sensitivity_mm=.10),
+                        tips=[dict(shaft_to_tip_unit=[0.,0.,1.])]*3)
+        rows=[trial(.1) for _ in range(4)]
+        self.assertEqual(consistency_gate(rows),'requires independent verification')
+        self.assertIn('incomplete',consistency_gate(rows[:3]+[dict(errors=['bad edge'])]))
+        self.assertIn('inconsistent',consistency_gate(rows[:3]+[trial(-.25)]))
+        self.assertIn('outside',consistency_gate([trial(.4)]*4))
+        rows[0]['tips'][0]['shaft_to_tip_unit']=[.06,0,.9982]
+        self.assertIn('orientation',consistency_gate(rows))
+
     def test_geometry(self):
         rows=[]
         for z in [260,200,150,120,200]:

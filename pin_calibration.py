@@ -130,7 +130,7 @@ def stationary_capture(run,name,held):
         if healthy():
             return
     print('Rejected camera burst, one stationary retry',name)
-    folder.rename(run.root.parent/(run.root.name+'_'+name+'_rejected'))
+    folder.rename(run.root.parent/(run.root.name+'_'+name.replace('/','_')+'_rejected'))
     time.sleep(.8)
     check_stop(run.root.parent)
     if bool(run.rec.hand.read_once().is_grasped)!=held:
