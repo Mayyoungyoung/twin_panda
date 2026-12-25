@@ -26,7 +26,7 @@ class CalibrationTests(unittest.TestCase):
 
     def test_joint_fit(self):
         B=tf(np.array([[0,1,0],[1,0,0],[0,0,-1]]),CENTER)
-        obj=grid(99.9,100.1)
+        obj=grid(96.5,96.)
         poses=[target(*s) for s in SETTINGS]
         rows=[(e,project(self.c,np.linalg.inv(e@self.X)@B,obj)) for e in poses]
         prior=self.X@transform([.01,0.,.01,.006,-.002,0])
@@ -36,6 +36,17 @@ class CalibrationTests(unittest.TestCase):
         answer=solve(self.c,prior,obj,rows)
         np.testing.assert_allclose(answer['ee_T_left_m'],self.X,atol=1e-6)
         self.assertGreater(answer['holdout_rms_px'],.15)
+
+    def test_print_scale(self):
+        obj=grid(96.5,96.).reshape(6,9,3)*1000
+        np.testing.assert_allclose(obj[-1,-1]-obj[0,0],[138.96,86.4,0])
+        np.testing.assert_allclose(np.ptp(grid(96.5,96.,outer=True),axis=0)*1000,
+                                   [173.7,120.96,0])
+        np.testing.assert_allclose(np.ptp(grid(100,100,outer=True),axis=0)*1000,
+                                   [180,126,0])
+        for bad in [94.,103.,np.nan]:
+            with self.assertRaises(ValueError):
+                grid(100.,bad)
 
     def test_pin(self):
         p=np.array([[.001,-.001,.070],[0.,0.,.056]])

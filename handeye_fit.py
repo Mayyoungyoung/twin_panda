@@ -8,9 +8,10 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
-# Coordinates in metres. Each PDF gauge is nominally 100 mm.
+# Coordinates in metres. Each gauge spans 100/18 pitches on its own axis,
+# including on the precompensated page. Use the final paper readings once.
 def grid(width=100., height=100., outer=False):
-    if not (98 <= width <= 102 and 98 <= height <= 102):
+    if not (95 <= width <= 102 and 95 <= height <= 102):
         raise ValueError('check print scale in both axes')
     x,y=np.meshgrid([-5,5] if outer else np.arange(-4,5),
                     [-3.5,3.5] if outer else np.arange(-2.5,3))
