@@ -7,6 +7,26 @@ from pin_tip_report import summarize
 
 
 class PinTests(unittest.TestCase):
+    def test_silhouette_candidate(self):
+        import cv2
+        from pin_silhouette import surface, cameras, hull, outline_points, fit
+        cams=cameras(dict(np.load(CALIB/'output/stereo_calib.npz')),
+                     np.loadtxt(CALIB/'handeye_result/T_ee_cam.txt'))
+        blank=np.full((720,1280,3),105,dtype=np.uint8)
+        with self.assertRaises(ValueError):
+            outline_points(blank,0)
+        for v in (np.array([0.,0.,65.,0.,0.]),np.array([1.,-2.,64.,1.5,-1.])):
+            edges=[]
+            for i,cam in enumerate(cams):
+                im=blank.copy()
+                contour=np.rint(hull(surface(v),cam)).astype('int32')
+                cv2.fillConvexPoly(im,contour,(185,163,148))
+                edges.append(outline_points(cv2.GaussianBlur(im,(19,19),3),i))
+            result=fit(edges,cams)
+            np.testing.assert_allclose(result['tip_ee_mm'],v[:3],atol=.3)
+            self.assertAlmostEqual(result['tilt_deg'],np.rad2deg(np.arctan(
+                np.linalg.norm(v[3:])/40)),delta=.6)
+
     def test_vertical_grips_and_holes(self):
         from registration import pin_pick_pose, vertical_pin_pose, skill_poses
         import sliding_table_teach as teach
