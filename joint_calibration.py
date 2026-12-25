@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from scipy.optimize import least_squares
 
-from handeye_compare import load, views, rectification_error, refit_stereo
+from handeye_compare import load, views, rectification_error, refit_stereo, split_end
 from handeye_fit import grid, local_board, observe, project, tf, transform, vector
 
 SIZE = (1280, 720)
@@ -27,8 +27,12 @@ def read_sessions(roots):
     poses, pixels = [], []
     last = 0
     for profile, root in zip(('center', 'offset', 'wide'), roots):
-        if len(roots) == 3 and (load(root, 'profile') != profile or load(root, 'run')['status'] != 'complete'):
-            raise ValueError('need completed center, offset, wide sessions in order')
+        status = load(root, 'run')['status']
+        if len(roots) == 3:
+            if load(root, 'profile') != profile:
+                raise ValueError('need center, offset, wide sessions in order')
+            if status != 'complete':
+                split_end(root)
         for file in ('T_ee_cam.txt', 'stereo_calib.npz'):
             if (root/file).read_bytes() != (first/file).read_bytes():
                 raise ValueError('camera calibration changed')
@@ -40,14 +44,14 @@ def read_sessions(roots):
             if load(f, 'times')[0] <= last:
                 raise ValueError('capture order')
             last = load(f, 'times')[-1]
-            if f.name in ('start', 'end') and poses:
+            if f.name in ('start', 'end', 'start_retry', 'end_retry') and poses:
                 if (not np.allclose(e, poses[0], atol=.003, rtol=0)
                         or np.linalg.norm(p-pixels[0], axis=-1).max() > 3):
                     raise ValueError('board or HOME changed between captures')
             poses.append(e)
             pixels.append(p)
-        if load(root, 'run')['status'] == 'complete':
-            end = load(root, 'run')['end_monotonic_ns']
+        if status == 'complete' or len(roots) == 3:
+            end = load(root, 'run')['end_monotonic_ns'] if status == 'complete' else split_end(root)
             if last >= end:
                 raise ValueError('capture after session')
             last = end
@@ -223,6 +227,7 @@ if __name__ == '__main__':
     data = read_sessions(args.sessions)
     new, report = fit(*data)
     report['sessions'] = [r.name for r in args.sessions]
+    report['used_views'] = [[f.relative_to(r).as_posix() for f in views(r)] for r in args.sessions]
     report['gauges_mm'] = load(args.sessions[0], 'gauges')
     report['replay_pair'] = args.replay_pair
     args.output.mkdir(parents=True, exist_ok=False)

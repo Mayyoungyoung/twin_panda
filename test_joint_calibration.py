@@ -1,5 +1,8 @@
 """No camera, controller or calibration files. Synthetic stereo tests."""
 import unittest
+import json
+import tempfile
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -8,9 +11,39 @@ from cad_aperture import centers, rims, solve, project
 from joint_calibration import (bundle, fit, mono_params, rectify, split, tf, vector,
                                grid, transform, project as stereo)
 from pin_silhouette import cameras
+from handeye_compare import retry_view
+from handeye_fit import right_stripes
 
 
 class TestJoint(unittest.TestCase):
+    def test_stationary_stripe_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp)/'v15'
+            retry = Path(tmp)/'v15_retry'
+            first.mkdir()
+            retry.mkdir()
+            raw = np.zeros((720, 2560), np.uint8)
+            raw[::2, :1280] = 180
+            raw[:, 1280::2] = 180
+            for i in range(3):
+                cv2.imwrite(str(first/f'pair{i}.png'), raw)
+            self.assertTrue(right_stripes(first))
+            def state(t, dx=0.):
+                m = np.eye(4)
+                m[0, 3] = dx
+                return dict(monotonic_ns=t, dq=[0.]*7, O_T_EE=m.tolist())
+            (first/'state.json').write_text(json.dumps([state(1), state(5)]))
+            (first/'times.json').write_text('[2,3,4]')
+            session = dict(start_monotonic_ns=0, end_monotonic_ns=12)
+            (retry/'state.json').write_text(json.dumps([state(6), state(10)]))
+            self.assertEqual(retry_view(first, retry, session), retry)
+            (retry/'state.json').write_text(json.dumps([state(6, .001), state(10, .001)]))
+            with self.assertRaises(ValueError):
+                retry_view(first, retry, session)
+            raw[:, 1280:] = 100
+            cv2.imwrite(str(first/'pair1.png'), raw)
+            self.assertFalse(right_stripes(first))
+
     @classmethod
     def setUpClass(cls):
         cv2.setNumThreads(1)

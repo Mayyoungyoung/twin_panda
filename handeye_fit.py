@@ -55,6 +55,20 @@ def corners(gray):
     return p.reshape(-1,2).copy()
 
 
+def right_stripes(folder):
+    """Only classify a near row-invariant right stream with a live left eye."""
+    for i in range(3):
+        im=cv2.imread(str(folder/f'pair{i}.png'),0)
+        if im is None or im.shape!=(720,2560):
+            return False
+        left,right=np.hsplit(im.astype('f'),2)
+        row=np.mean(abs(np.diff(right,axis=0)))
+        if not (np.mean(abs(np.diff(left,axis=0)))>.5 and row<.3
+                and np.mean(abs(np.diff(right,axis=1)))>max(1.,80*row)):
+            return False
+    return True
+
+
 def observe(folder):
     states=json.loads((folder/'state.json').read_text())
     times=json.loads((folder/'times.json').read_text())

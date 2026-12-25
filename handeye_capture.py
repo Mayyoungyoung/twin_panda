@@ -8,7 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
-from handeye_fit import tf, grid, observe, project, local_board
+from handeye_fit import tf, grid, observe, project, local_board, right_stripes
 from vision import CALIB, station, JointPlan, kinematics, straight_line, ready, capture
 
 # Nominal center of board. Long printed edge parallel to base Y.
@@ -105,7 +105,21 @@ def shot(run,name):
         folder.rename(run.root/(name+'_empty'))
         time.sleep(1.)
         capture(run,name)
-    return observe(run.root/name)
+    try:
+        return observe(run.root/name)
+    except ValueError as exc:
+        if (str(exc)!='missing 9 x 6 corners' or not right_stripes(run.root/name)
+                or any((f/'STOP').exists() for f in (run.root,run.root.parent))
+                or run.rec.hand.read_once().is_grasped):
+            raise
+        print('Right stripes, retaining original and retrying at rest',name,flush=True)
+        time.sleep(1.)
+        capture(run,name+'_retry')
+        e,p=observe(run.root/(name+'_retry'))
+        prev=json.loads((run.root/name/'state.json').read_text())[-1]
+        if not np.allclose(e,prev['O_T_EE'],atol=.0005,rtol=0):
+            raise ValueError('pose changed during stationary retry')
+        return e,p
 
 
 def run_calibration(root,mode,scale,offset=False,wide=False):

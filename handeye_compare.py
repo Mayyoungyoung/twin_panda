@@ -5,11 +5,59 @@ from pathlib import Path
 import cv2
 import numpy as np
 from scipy.optimize import least_squares
-from handeye_fit import grid, observe, local_board, vector, project, transform
+from handeye_fit import grid, observe, local_board, vector, project, transform, right_stripes
 
 
 def load(folder,name):
     return json.loads((folder/(name+'.json')).read_text(encoding='utf8'))
+
+
+def retry_view(original,retry,session):
+    a,b=load(original,'state')
+    c,d=load(retry,'state')
+    stamps=load(original,'times')
+    if not (right_stripes(original) and len(stamps)==3
+            and a['monotonic_ns']<=stamps[0]<stamps[1]<stamps[2]<=b['monotonic_ns']<c['monotonic_ns']
+            and session['start_monotonic_ns']<c['monotonic_ns']<d['monotonic_ns']<session['end_monotonic_ns']
+            and all(np.allclose(row['O_T_EE'],c['O_T_EE'],atol=.0005,rtol=0)
+                    and np.max(np.abs(row['dq']))<.04 for row in (a,b,d))):
+        raise ValueError('unmatched stationary retry')
+    return retry
+
+
+def split_end(root):
+    """Audit a camera-only interruption, its stationary retry and recorded tail."""
+    if (root/'retry03').exists():
+        retry,tail=root/'retry03',root/'continuation'
+        a,b,c=[load(d,'run') for d in (root,retry,tail)]
+        first,last=load(root/'v03','state')
+        if not (a['run']=='handeye' and a['status']=='interrupted'
+                and a['reason']=='ValueError missing 9 x 6 corners'
+                and b['run']=='static_retry' and not (retry/'commands.json').exists()
+                and c['run']=='handeye_tail' and b['status']==c['status']=='complete'
+                and a['start_monotonic_ns']<first['monotonic_ns']<last['monotonic_ns']
+                <a['end_monotonic_ns']<b['start_monotonic_ns']<b['end_monotonic_ns']
+                <c['start_monotonic_ns']<load(tail,'commands')[0]['monotonic_ns']
+                and len(load(root,'commands'))==4 and len(load(tail,'commands'))==13):
+            raise ValueError('incomplete wide recovery')
+        for folder in (root,retry):
+            retry_view(folder/'v03',retry/'v03_retry',b)
+        return c['end_monotonic_ns']
+    dirs=[root,root/'retry15',root/'continuation',root/'retry_home']
+    runs=[load(f,'run') for f in dirs]
+    if not ([m['run'] for m in runs]==['handeye','static_retry','handeye_tail','static_retry']
+            and all(m['status']=='interrupted' and m['reason']=='ValueError missing 9 x 6 corners'
+                    for m in runs[::2])
+            and all(m['status']=='complete' for m in runs[1::2])
+            and all(a['end_monotonic_ns']<b['start_monotonic_ns'] for a,b in zip(runs,runs[1:]))
+            and all(not (f/'commands.json').exists() for f in dirs[1::2])
+            and len(load(root,'commands'))==16 and len(load(dirs[2],'commands'))==1):
+        raise ValueError('incomplete final pose recovery')
+    for i,name in [(0,'v15'),(2,'end')]:
+        a,b=load(dirs[i]/name,'state')
+        if not runs[i]['start_monotonic_ns']<a['monotonic_ns']<b['monotonic_ns']<runs[i]['end_monotonic_ns']:
+            raise ValueError('unmatched original burst')
+    return runs[-1]['end_monotonic_ns']
 
 
 def views(root):
@@ -19,7 +67,19 @@ def views(root):
         raise ValueError('handeye session required')
     frames=[root/'start']+[root/f'v{i:02d}' for i in range(16)]+[root/'end']
     cmds=load(root,'commands')
-    if meta['status']=='interrupted':
+    if meta['status']=='interrupted' and (root/'retry03').exists():
+        split_end(root)
+        tail=root/'continuation'
+        frames[4]=root/'retry03/v03_retry'
+        frames[5:]=[tail/f.name for f in frames[5:]]
+        cmds+=load(tail,'commands')
+    elif meta['status']=='interrupted' and (root/'retry15').exists():
+        split_end(root)
+        tail=root/'continuation'
+        for name,original,retry,i in [('v15',root,root/'retry15',16),('end',tail,root/'retry_home',17)]:
+            frames[i]=retry_view(original/name,retry/name,load(retry,'run'))
+        cmds+=load(tail,'commands')
+    elif meta['status']=='interrupted':
         retry=root/'static_retry1'
         tail=root/'continuation'
         a,b=load(retry,'run'),load(tail,'run')
@@ -37,6 +97,9 @@ def views(root):
         raise ValueError('missing commands')
     last=meta['start_monotonic_ns']
     for i,f in enumerate(frames):
+        retry=f.with_name(f.name+'_retry')
+        if retry.exists():
+            frames[i]=f=retry_view(f,retry,load(f.parent,'run'))
         times=load(f,'times')
         if times[0]<=last:
             raise ValueError('out of order captures')
