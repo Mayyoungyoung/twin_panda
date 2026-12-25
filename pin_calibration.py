@@ -11,13 +11,13 @@ import numpy as np
 
 from vision import (station as s, CALIB, ROOT, save_json, JointPlan, kinematics,
                     ready, schedule, route, configuration, capture, survey_path)
-from registration import check_burst
+from registration import check_burst, pin_pick_pose, PIN_PICK_Z_MM
 from fusion import one_view, fuse_features, sha
 from precision import offsets
 from skills import load, check_survey_age
 import sliding_table_teach as teach
 
-PINS={'pin1':teach.PIN_1,'pin2':teach.PIN_2}
+PINS={'pin1':pin_pick_pose(teach.PIN_1),'pin2':pin_pick_pose(teach.PIN_2)}
 # Placement hints for simulation only. Do not use them in acquisition.
 NOMINAL={'pin1':[212.,316.],'pin2':[212.,197.]}
 FILES={'stereo_calib.npz':'output/stereo_calib.npz','T_ee_cam.txt':'handeye_result/T_ee_cam.txt'}
@@ -33,8 +33,7 @@ def check_area(xy):
 
 
 def pickup(pin,xy):
-    # Use the station pickup posture only. End with a vertical lift above
-    # this holder. No transfer, descent into a hole or automatic release.
+    # End with a vertical lift above this holder. No transfer or release.
     check_area(xy)
     pick=PINS[pin].copy()
     pick[:2,3]=np.asarray(xy[pin])*.001
@@ -52,6 +51,8 @@ def pickup(pin,xy):
     m.speed*=min(1.,.03/max(peak,1e-9))
     plan.steps.append(s.Jaw('open',.046,.0025))
     plan.line(s.above(pick,20),.003)
+    # Inspect tracking and contact before entering the newly lowered zone.
+    plan.line(s.above(pick,5),.001)
     plan.line(pick,.001)
     plan.steps.append(s.Jaw('grasp',.018,.0025,9.))
     plan.line(s.above(pick,100),.002)
@@ -64,6 +65,9 @@ def preflight(plan):
     q=np.array(s.HOME)
     peak=0.
     seconds=0.
+    pick=plan.steps[-3].target
+    if not np.isclose(pick[2,3]*1000,PIN_PICK_Z_MM,atol=1e-6,rtol=0):
+        raise ValueError('unexpected pickup height')
     for step in plan.steps:
         if isinstance(step,s.Jaw):
             continue
@@ -77,16 +81,20 @@ def preflight(plan):
         if not (np.max(abs(dq)/s.JOINT_RATES)<.045 and np.max(abs(np.diff(dq,axis=0)))*1000<1.7
                 and np.allclose(path[-1],step.points[-1],atol=1e-6)):
             raise ValueError('joint profile outside calibration envelope')
-        xyz=np.array([kinematics(p)[0][:3,3] for p in path[::10]])
+        poses=np.array([kinematics(p)[0] for p in path[::10]])
+        xyz=poses[:,:3,3]
         speed=np.max(np.linalg.norm(np.diff(xyz,axis=0),axis=1))*1e5
         if not (speed<31 and np.isfinite(xyz).all() and xyz[:,2].min()>.064):
             raise ValueError('pickup path bounds')
-        if step.linear_time is not None and np.max(abs(xyz[:,:2]-step.target[:2,3]))>.00025:
-            raise ValueError('unexpected lateral motion')
+        if step.linear_time is not None and (
+                np.max(abs(xyz[:,:2]-pick[:2,3]))>.00025
+                or np.max(abs(poses[:,:3,2]-[0,0,-1]))>1e-5):
+            raise ValueError('nonvertical pickup path')
         peak=max(peak,speed)
         seconds+=t+.55
         q=path[-1]
-    return dict(arm_seconds=seconds,peak_mm_s=peak,final_ee=kinematics(q)[0].tolist())
+    return dict(arm_seconds=seconds,peak_mm_s=peak,pick_ee=pick.tolist(),
+                final_ee=kinematics(q)[0].tolist())
 
 
 def specs():
@@ -217,6 +225,10 @@ def fresh(root,hashes):
 
 def feedback(run,sensor,pin,held,baseline):
     obs=s.feedback(run,sensor,pin,held)
+    axis=obs['measured'][:3,2]
+    tilt=np.degrees(np.arctan2(np.linalg.norm(axis[:2]),-axis[2]))
+    if not tilt<.25:
+        raise RuntimeError(f'pin EE tilt {tilt:.3f} deg')
     if (np.linalg.norm(obs['delta_mm'])>1.5 or np.linalg.norm(obs['wrench'][:3])>=7
             or np.linalg.norm(obs['wrench'][3:])>=2.8):
         raise RuntimeError('pin calibration feedback limit')

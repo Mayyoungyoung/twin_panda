@@ -7,6 +7,28 @@ from pin_tip_report import summarize
 
 
 class PinTests(unittest.TestCase):
+    def test_vertical_grips_and_holes(self):
+        from registration import pin_pick_pose, vertical_pin_pose, skill_poses
+        import sliding_table_teach as teach
+        c=dict(NOMINAL,carriage=[385,192],stop=[401,336],handle=[386,-217],
+               stop1=[369,336],stop2=[433,336],rail1=[568,-13],rail2=[568,51])
+        for i,source in enumerate((teach.PIN_1,teach.PIN_2),1):
+            before=source.copy()
+            key=f'pin{i}'
+            pick=pin_pick_pose(source)
+            np.testing.assert_array_equal(source,before)
+            np.testing.assert_allclose(pick[:2,1],source[:2,1]/np.linalg.norm(source[:2,1]))
+            np.testing.assert_allclose(pick,PINS[key])
+            self.assertLess(.065,source[2,3])
+            step=skill_poses(key,c,np.zeros(2))
+            np.testing.assert_allclose(step['pick'][:3,3]*1000,[*c[key],65])
+            np.testing.assert_allclose(step['goal'][:3,3]*1000,[*c[f'rail{i}'],43])
+            for t in (step['pick'],step['goal'],pick):
+                np.testing.assert_allclose(t[:3,2],[0,0,-1])
+                self.assertAlmostEqual(np.linalg.det(t[:3,:3]),1.)
+        with self.assertRaises(ValueError):
+            vertical_pin_pose(np.eye(4))
+
     def test_bad_eye(self):
         from pin_calibration import valid_pair
         frame=np.random.default_rng(1).integers(0,256,(720,2560,3),dtype=np.uint8)

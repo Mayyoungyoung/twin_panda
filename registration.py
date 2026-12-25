@@ -2,6 +2,29 @@
 import numpy as np
 from vision import station as s, vision as v
 
+# Base-frame EE height for the two identical supply holders. The midpoint
+# of the printed head is not itself the commanded EE or fingertip height.
+PIN_PICK_Z_MM = 65.
+
+
+def vertical_pin_pose(pose):
+    """Preserve horizontal finger closing direction (+Y); point EE +Z down."""
+    out=np.array(pose,dtype=float,copy=True)
+    if (out.shape!=(4,4) or not np.isfinite(out).all() or out[2,2]>-.98
+            or not np.allclose(out[:3,:3].T@out[:3,:3],np.eye(3),atol=1e-5)
+            or np.linalg.det(out[:3,:3])<.99):
+        raise ValueError('invalid downward pin pose')
+    a,b=out[:2,1]/np.linalg.norm(out[:2,1])
+    out[:3,:3]=[[-b,a,0],[a,b,0],[0,0,-1]]
+    return out
+
+
+def pin_pick_pose(pose):
+    out=vertical_pin_pose(pose)
+    out[2,3]=PIN_PICK_Z_MM*.001
+    return out
+
+
 def check_burst(folder):
     times=np.asarray(v.read(folder/'times.json'))
     before,after=v.read(folder/'state.json')
@@ -39,7 +62,10 @@ def skill_poses(stage,c,offset):
         i=int(stage[-1])
         pick=getattr(t,'PIN_'+str(i))
         _,goal=s.assembly_module.pin_goals(i-1,pick,getattr(t,f'PIN_{i}_PLACE'))
-        goal=s.at_z(goal,43.)
+        # Resolve the original hole reference before changing the grip.
+        # The old orientation correction depends on the original pick tilt.
+        pick=pin_pick_pose(pick)
+        goal=s.at_z(vertical_pin_pose(goal),43.)
     goal[:2,3]+=offset*.001
     return dict(stage=stage,pick=pick,goal=goal,pickup=pick[:2,3]*1000,
                 target=goal[:2,3]*1000,alternatives=[])
