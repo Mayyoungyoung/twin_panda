@@ -209,7 +209,7 @@ def common_rim(view, tag):
     return [dict(image_xy=uv,xyz=view.reconstruct(*uv),scores=[p[0] for p in pair])]
 
 
-def one_view(folder,spec):
+def one_view(folder,spec,*,pins_only=False):
     region=spec['region']
     v=View(folder,folder/'pair0.png')
     points=cloud(v)
@@ -226,7 +226,7 @@ def one_view(folder,spec):
         xy.update(checked)
         bursts.update(batch)
     rect=None
-    for tag in TAGS[region]:
+    for tag in (('pin1','pin2') if pins_only else TAGS[region]):
         batch={}
         try:
             for frame in frames:
@@ -286,8 +286,13 @@ def fit(rows,live):
     bias={k:offsets(group) if calibrated else np.zeros(2) for k,group in groups.items()}
     if any(not np.linalg.norm(b)<=12 for b in bias.values()):
         raise ValueError('excessive camera offset')
+    xyz,quality=fuse_features(rows,bias,live,(*LABELS,*(f'post{i}' for i in range(4))))
+    return xyz,dict(bias_mm=bias,solved=calibrated,quality=quality)
+
+
+def fuse_features(rows,bias,live,keys):
     xyz,quality={},{}
-    for key in (*LABELS,*(f'post{i}' for i in range(4))):
+    for key in keys:
         subset=[v for v in rows.values() if key in v['xy']]
         if not subset:
             raise ValueError('missing feature '+key)
@@ -329,7 +334,7 @@ def fit(rows,live):
         quality[key]=dict(views=len(pts),max_error_mm=err,median_xy_mm=robust,
                           pass_means_mm=means,inter_pass_mm=drift,corrected_mm=pts)
         xyz[key]=center
-    return xyz,dict(bias_mm=bias,solved=calibrated,quality=quality)
+    return xyz,quality
 
 
 def fixture(c):

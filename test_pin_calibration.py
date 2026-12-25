@@ -1,0 +1,51 @@
+import unittest
+import numpy as np
+from pin_calibration import (survey_path, pickup, preflight, PINS, s, NOMINAL,
+                             specs, check_area, route, CALIB, fuse_features)
+from handeye_fit import project
+from pin_tip_report import summarize
+
+
+class PinTests(unittest.TestCase):
+    def test_source_survey(self):
+        plan=survey_path(parts_only=True)
+        names=[n for n in route() if n=='home' or n in specs()]
+        self.assertEqual(len(plan.steps),12)
+        self.assertEqual(len(names),12)
+        for name,step in zip(names,plan.steps):
+            self.assertLessEqual(step.speed,.044)
+            if name=='home':
+                np.testing.assert_allclose(step.points[-1],s.HOME)
+
+    def test_pin_only(self):
+        rows={k:dict(v,rotation=np.eye(2),xy=NOMINAL) for k,v in specs().items()}
+        xy,_=fuse_features(rows,{'parts':np.zeros(2)},True,PINS)
+        check_area(xy)
+        with self.assertRaises(ValueError):
+            check_area(dict(pin1=xy['pin2'],pin2=xy['pin1']))
+        for row in rows.values():
+            if row['cycle']==2:
+                row['xy']=dict(NOMINAL,pin1=[212,319])
+        with self.assertRaises(ValueError):
+            fuse_features(rows,{'parts':np.zeros(2)},True,PINS)
+
+    def test_lift_only(self):
+        for pin in PINS:
+            plan=pickup(pin,NOMINAL)
+            self.assertEqual([m.action for m in plan.steps if isinstance(m,s.Jaw)],['open','grasp'])
+            self.assertEqual(plan.steps[-2].action,'grasp')
+            self.assertAlmostEqual(plan.steps[-1].target[2,3]-plan.steps[-3].target[2,3],.1)
+            self.assertLess(preflight(plan)['peak_mm_s'],61)
+
+    def test_correspondence(self):
+        c=dict(np.load(CALIB/'output/stereo_calib.npz'))
+        X=np.loadtxt(CALIB/'handeye_result/T_ee_cam.txt')
+        for pick in PINS.values():
+            p=np.array([[0,0,-pick[2,3]],[0,0,.008-pick[2,3]]])@pick[:3,:3]
+            l,r=project(c,np.linalg.inv(X),p)
+            rows=[dict(left=l,right=r) for _ in range(6)]
+            fit=summarize(c,X,rows)
+            np.testing.assert_allclose(fit['median_tip_ee_mm'],p[0]*1000,atol=.05)
+            rows[-1]=dict(left=l,right=r+[0,10])
+            with self.assertRaises(ValueError):
+                summarize(c,X,rows)
