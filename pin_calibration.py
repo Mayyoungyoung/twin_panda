@@ -98,20 +98,38 @@ def check_stop(root):
         raise RuntimeError('stop requested')
 
 
+def valid_pair(frame):
+    if frame is None or frame.shape!=(720,2560,3):
+        return False
+    for eye in np.split(frame[::4].astype('f'),2,axis=1):
+        dy,dx=[np.abs(np.diff(eye,axis=i)).mean() for i in (0,1)]
+        if dy<.5 or (dx>10 and dx>10*dy):
+            return False
+    return True
+
+
 def stationary_capture(run,name,held):
-    # Retry only a camera warm-up timeout, never an arm or gripper command.
+    folder=run.root/name
+    def healthy():
+        return all(valid_pair(s.cv2.imread(str(folder/f'pair{i}.png'))) for i in range(3))
+    check_stop(run.root.parent)
     try:
         capture(run,name)
     except RuntimeError as exc:
-        folder=run.root/name
         if str(exc)!='腕部相机无画面' or not folder.is_dir() or any(folder.iterdir()):
             raise
-        check_stop(run.root.parent)
-        if bool(run.rec.hand.read_once().is_grasped)!=held:
-            raise RuntimeError('grip changed during camera timeout')
-        folder.rename(run.root/(name+'_empty'))
-        time.sleep(.8)
-        capture(run,name)
+    else:
+        if healthy():
+            return
+    print('Rejected camera burst, one stationary retry',name)
+    folder.rename(run.root.parent/(run.root.name+'_'+name+'_rejected'))
+    time.sleep(.8)
+    check_stop(run.root.parent)
+    if bool(run.rec.hand.read_once().is_grasped)!=held:
+        raise RuntimeError('grip changed during camera retry')
+    capture(run,name)
+    if not healthy():
+        raise RuntimeError('unusable stereo image after retry')
 
 
 def survey(root):

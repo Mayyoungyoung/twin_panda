@@ -7,6 +7,15 @@ from pin_tip_report import summarize
 
 
 class PinTests(unittest.TestCase):
+    def test_bad_eye(self):
+        from pin_calibration import valid_pair
+        frame=np.random.default_rng(1).integers(0,256,(720,2560,3),dtype=np.uint8)
+        self.assertTrue(valid_pair(frame))
+        for start in (0,1280):
+            bad=frame.copy()
+            bad[:,start:start+1280]=frame[0,start:start+1280]
+            self.assertFalse(valid_pair(bad))
+
     def test_source_survey(self):
         plan=survey_path(parts_only=True)
         names=[n for n in route() if n=='home' or n in specs()]
