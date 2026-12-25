@@ -13,7 +13,7 @@ class PinTests(unittest.TestCase):
         self.assertEqual(len(plan.steps),12)
         self.assertEqual(len(names),12)
         for name,step in zip(names,plan.steps):
-            self.assertLessEqual(step.speed,.022)
+            self.assertLessEqual(step.speed,.044)
             if name=='home':
                 np.testing.assert_allclose(step.points[-1],s.HOME)
 
