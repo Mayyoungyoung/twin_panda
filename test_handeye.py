@@ -3,7 +3,8 @@ import unittest
 import cv2
 import numpy as np
 from handeye_fit import grid,corners,solve,project,tf,transform
-from handeye_capture import CALIB,CENTER,SETTINGS,target
+from handeye_capture import CALIB,CENTER,SETTINGS,OFFSET_SETTINGS,target,check_board,path
+from handeye_compare import compare,refit_stereo,rectification_error
 from pin_tip_fit import reconstruct
 
 
@@ -23,6 +24,14 @@ class CalibrationTests(unittest.TestCase):
         np.testing.assert_allclose(corners(cv2.rotate(im,cv2.ROTATE_180))[0],[459.5,319.5],atol=.6)
         with self.assertRaises(ValueError):
             grid(90,100)
+
+    def test_board_half_turn(self):
+        B=tf(np.array([[0,1,0],[1,0,0],[0,0,-1]]),CENTER)
+        check_board(B)
+        check_board(B@np.diag([-1,-1,1,1]))
+        for offset in ([0,0,1.57,0,0,0],[0,0,0,.05,0,0],[.3,0,0,0,0,0]):
+            with self.assertRaises(ValueError):
+                check_board(B@transform(offset))
 
     def test_joint_fit(self):
         B=tf(np.array([[0,1,0],[1,0,0],[0,0,-1]]),CENTER)
@@ -47,6 +56,30 @@ class CalibrationTests(unittest.TestCase):
         for bad in [94.,103.,np.nan]:
             with self.assertRaises(ValueError):
                 grid(100.,bad)
+
+    def test_offset_preview(self):
+        plan=path(OFFSET_SETTINGS)
+        self.assertEqual(len(plan.steps),17)
+        np.testing.assert_allclose(plan.steps[0].points[0],plan.steps[-1].points[-1])
+
+    def test_two_session_validation(self):
+        B=tf(np.array([[0,-1,0],[-1,0,0],[0,0,-1]]),CENTER)
+        obj=grid()
+        home=target(0,0,0,465)
+        E=np.stack([home]+[target(*s) for s in SETTINGS]+[home,home]+
+                   [target(*s) for s in OFFSET_SETTINGS]+[home])
+        P=np.stack([project(self.c,np.linalg.inv(e@self.X)@B,obj) for e in E])
+        fitted=refit_stereo(self.c,obj,P)
+        P[31,1,:,1]+=1.5
+        check=refit_stereo(self.c,obj,P)
+        np.testing.assert_allclose(fitted['T'],check['T'],atol=1e-8)
+        self.assertGreater(rectification_error(check,P,[31])['abs_median_px'],1.)
+        result=compare(self.c,self.X,obj,E,P)
+        self.assertEqual(len(result['holdout_indices']),8)
+        joint=result['models']['joint']
+        self.assertLess(joint['train']['rms_px'],.001)
+        self.assertGreater(joint['held']['rms_px'],.2)
+        np.testing.assert_allclose(joint['ee_T_left_m'],self.X,atol=1e-5)
 
     def test_pin(self):
         p=np.array([[.001,-.001,.070],[0.,0.,.056]])
