@@ -21,11 +21,22 @@ class PinTests(unittest.TestCase):
                 im=blank.copy()
                 contour=np.rint(hull(surface(v),cam)).astype('int32')
                 cv2.fillConvexPoly(im,contour,(185,163,148))
+                # A larger supply holder must not displace the clipped shaft.
+                if i==0:
+                    cv2.circle(im,(1030,270),76,(188,170,160),-1)
                 edges.append(outline_points(cv2.GaussianBlur(im,(19,19),3),i))
             result=fit(edges,cams)
             np.testing.assert_allclose(result['tip_ee_mm'],v[:3],atol=.3)
             self.assertAlmostEqual(result['tilt_deg'],np.rad2deg(np.arctan(
                 np.linalg.norm(v[3:])/40)),delta=.6)
+
+    def test_reject_multiple_seam_objects(self):
+        from pin_silhouette import outline_points
+        im=np.zeros((720,1280,3),np.uint8)
+        im[35:90,-70:]=(190,165,145)
+        im[120:180,-75:]=(190,165,145)
+        with self.assertRaisesRegex(ValueError,'ambiguous'):
+            outline_points(im,0)
 
     def test_vertical_grips_and_holes(self):
         from registration import pin_pick_pose, vertical_pin_pose, skill_poses
