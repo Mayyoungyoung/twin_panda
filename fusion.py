@@ -165,7 +165,16 @@ def locators(view,holes,coef):
     return np.array(rows)
 
 
-def common_rim(view, tag):
+def joint_rim(profiles):
+    # Keep the existing per-eye score floor. Both eyes contribute to the
+    # radius choice, even if one side has a second peak on the cylinder wall.
+    pairs=[(a,b) for a,b in zip(*profiles) if min(a[0],b[0])>=.60]
+    if not pairs:
+        raise ValueError('ambiguous stereo rim')
+    return max(pairs,key=lambda pair:pair[0][0]*pair[1][0])
+
+
+def common_rim(view, tag, *, joint=False):
     """Match both rectified pin caps at a shared apparent radius, independently in XY."""
     ref,h,r=TARGETS[tag]
     expected=np.r_[ref[:2,3]*1000,h]
@@ -204,7 +213,7 @@ def common_rim(view, tag):
                          y-6+v+offset(response[v-1,u],response[v+1,u])])
             hits.append((peak,uv))
         profiles.append(hits)
-    pair=max(zip(*profiles),key=lambda p:min(p[0][0],p[1][0]))
+    pair=joint_rim(profiles) if joint else max(zip(*profiles),key=lambda p:min(p[0][0],p[1][0]))
     uv=np.array([item[1] for item in pair])
     return [dict(image_xy=uv,xyz=view.reconstruct(*uv),scores=[p[0] for p in pair])]
 
@@ -230,7 +239,7 @@ def one_view(folder,spec,*,pins_only=False):
         batch={}
         try:
             for frame in frames:
-                hits=common_rim(frame,tag) if tag in ('pin1','pin2') else measure(frame,tag)
+                hits=common_rim(frame,tag,joint=pins_only) if tag in ('pin1','pin2') else measure(frame,tag)
                 for i,pt in enumerate(hits):
                     name=tag+(str(i+1) if len(hits)==2 else '')
                     h=12. if tag=='rail' else TARGETS[tag][1]

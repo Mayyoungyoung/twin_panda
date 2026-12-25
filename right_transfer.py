@@ -21,7 +21,7 @@ def travel(q):
     return p
 
 
-def preview(plan):
+def preview(plan, *, inspection_xy=(.536,.015)):
     lib=s.load_driver()
     seconds=peak=0.
     for step in plan.steps:
@@ -44,7 +44,7 @@ def preview(plan):
         if step.linear_time is None:
             if not tips[:,2].min()>.090:
                 raise ValueError('transfer height')
-        elif np.max(abs(xyz[:,:2]-[.536,.015]))>.00025 or tips[:,2].min()<.048:
+        elif np.max(abs(xyz[:,:2]-inspection_xy))>.00025 or tips[:,2].min()<.048:
             raise ValueError('inspection height')
         seconds+=t+.55
     return dict(peak_mm_s=peak,arm_s=seconds)
